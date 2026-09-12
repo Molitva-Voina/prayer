@@ -6,6 +6,7 @@ coverage/
 .pnpm-store/
 secrets/*
 tz*.md
+!tz.md
 .idea
 .pnpm-store
 node_modules
