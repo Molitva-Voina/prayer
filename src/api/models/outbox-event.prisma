@@ -1,0 +1,25 @@
+/// Очередь событий/уведомлений с ключом дедупликации и арендой задания.
+/// SQL-only partial index: idx_prayer_outbox_leases: (status = 'processing'::prayer.delivery_status)
+/// SQL-only partial index: idx_prayer_outbox_pending: (status = 'pending'::prayer.delivery_status)
+model OutboxEvent {
+  id               String         @id(map: "outbox_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId        BigInt?        @map("session_id") @db.BigInt
+  recipientUserId  BigInt?        @map("recipient_user_id") @db.BigInt
+  topic            String         @db.VarChar(120)
+  deduplicationKey String         @map("deduplication_key") @db.VarChar(250)
+  payload          Json           @db.JsonB
+  status           DeliveryStatus @default(PENDING)
+  attemptCount     Int            @default(0) @map("attempt_count") @db.Integer
+  availableAt      DateTime       @default(now()) @map("available_at") @db.Timestamptz(6)
+  lockedUntil      DateTime?      @map("locked_until") @db.Timestamptz(6)
+  lockToken        String?        @map("lock_token") @db.Uuid
+  deliveredAt      DateTime?      @map("delivered_at") @db.Timestamptz(6)
+  lastError        String?        @map("last_error") @db.Text
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  session PrayerSession? @relation("OutboxEventSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "outbox_session_id_fkey")
+
+  @@unique([deduplicationKey], map: "outbox_deduplication_key_key")
+  @@map("outbox")
+  @@schema("prayer")
+}

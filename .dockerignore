@@ -1,0 +1,8 @@
+node_modules
+.git
+.env
+.data
+coverage
+tests
+tz.md
+tz_done_v1.md

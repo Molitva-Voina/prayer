@@ -1,0 +1,19 @@
+/// Обложки: метаданные локального ресурса; uploadedByUserId — внешний ID без User relation.
+model Asset {
+  id               BigInt   @id(map: "assets_pkey") @default(autoincrement()) @db.BigInt
+  uploadedByUserId BigInt   @map("uploaded_by_user_id") @db.BigInt
+  storageKey       String   @map("storage_key") @db.Text
+  mimeType         String   @map("mime_type") @db.Text
+  byteSize         BigInt   @map("byte_size") @db.BigInt
+  width            Int?     @db.Integer
+  height           Int?     @db.Integer
+  sha256           String?  @db.VarChar(64)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  sessions       PrayerSession[]      @relation("PrayerSessionCoverAsset")
+  uploadSessions AssetUploadSession[] @relation("AssetUploadResult")
+
+  @@unique([storageKey], map: "assets_storage_key_key")
+  @@map("assets")
+  @@schema("prayer")
+}

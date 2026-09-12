@@ -1,0 +1,17 @@
+/// Отдельное подключение/визит устройства; составная связь с локальным SessionMember.
+/// SQL-only partial index: idx_prayer_connections_expiry: (disconnected_at IS NULL)
+/// SQL-only partial index: idx_prayer_connections_online: (disconnected_at IS NULL)
+model SessionConnection {
+  id               String    @id(map: "session_connections_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId        BigInt    @map("session_id") @db.BigInt
+  userId           BigInt    @map("user_id") @db.BigInt
+  connectedAt      DateTime  @default(now()) @map("connected_at") @db.Timestamptz(6)
+  lastSeenAt       DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  disconnectedAt   DateTime? @map("disconnected_at") @db.Timestamptz(6)
+  disconnectReason String?   @map("disconnect_reason") @db.Text
+
+  member SessionMember @relation("SessionConnectionMember", fields: [sessionId, userId], references: [sessionId, userId], onDelete: Restrict, onUpdate: NoAction, map: "session_connections_session_id_user_id_fkey")
+
+  @@map("session_connections")
+  @@schema("prayer")
+}

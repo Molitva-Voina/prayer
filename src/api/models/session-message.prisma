@@ -1,0 +1,22 @@
+/// Чат сессии. Автор — локальное членство, не relation на Identity User.
+/// SQL-only partial index: idx_prayer_messages_cursor: (status = 'published'::prayer.message_status)
+model SessionMessage {
+  id                BigInt        @id(map: "session_messages_pkey") @default(autoincrement()) @db.BigInt
+  sessionId         BigInt        @map("session_id") @db.BigInt
+  userId            BigInt        @map("user_id") @db.BigInt
+  clientMessageId   String        @default(dbgenerated("gen_random_uuid()")) @map("client_message_id") @db.Uuid
+  body              String        @db.Text
+  status            MessageStatus @default(PUBLISHED)
+  moderatedByUserId BigInt?       @map("moderated_by_user_id") @db.BigInt
+  moderatedAt       DateTime?     @map("moderated_at") @db.Timestamptz(6)
+  moderationReason  String?       @map("moderation_reason") @db.Text
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reports Report[]      @relation("ReportTargetMessage")
+  member  SessionMember @relation("SessionMessageMember", fields: [sessionId, userId], references: [sessionId, userId], onDelete: Restrict, onUpdate: NoAction, map: "session_messages_session_id_user_id_fkey")
+
+  @@unique([sessionId, id], map: "session_messages_session_id_id_key")
+  @@unique([sessionId, userId, clientMessageId], map: "session_messages_session_id_user_id_client_message_id_key")
+  @@map("session_messages")
+  @@schema("prayer")
+}

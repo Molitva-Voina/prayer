@@ -1,0 +1,21 @@
+/// Устойчивый журнал идемпотентных HTTP-команд. Результат не должен содержать секреты.
+model ApiCommand {
+  id             String    @id(map: "api_commands_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  subjectUserId  BigInt    @map("subject_user_id") @db.BigInt
+  operation      String    @db.VarChar(120)
+  idempotencyKey String    @map("idempotency_key") @db.Uuid
+  requestHash    String    @map("request_hash") @db.VarChar(64)
+  state          String    @default("processing") @db.VarChar(20)
+  resourceType   String?   @map("resource_type") @db.VarChar(80)
+  resourceId     String?   @map("resource_id") @db.VarChar(120)
+  responseStatus Int?      @map("response_status") @db.Integer
+  result         Json?     @db.JsonB
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  @@unique([subjectUserId, operation, idempotencyKey], map: "api_commands_scope_key")
+  @@index([expiresAt], map: "idx_api_commands_expiry")
+  @@map("api_commands")
+  @@schema("prayer")
+}

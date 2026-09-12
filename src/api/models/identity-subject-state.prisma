@@ -1,0 +1,12 @@
+/// Последняя применённая версия состояния внешнего пользователя Identity.
+model IdentitySubjectState {
+  userId     BigInt   @id(map: "identity_subject_states_pkey") @map("user_id") @db.BigInt
+  version    BigInt   @db.BigInt
+  blocked    Boolean  @default(false)
+  deleted    Boolean  @default(false)
+  occurredAt DateTime @map("occurred_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("identity_subject_states")
+  @@schema("prayer")
+}

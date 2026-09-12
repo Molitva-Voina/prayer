@@ -1,0 +1,32 @@
+/// Задания записи/транскрибации, попытки и результаты.
+/// SQL-only partial index: idx_prayer_media_results: (status = 'succeeded'::prayer.job_status)
+/// SQL-only partial index: uq_prayer_active_media_job: (status = ANY (ARRAY['queued'::prayer.job_status, 'running'::prayer.job_status]))
+model MediaJob {
+  id                String         @id(map: "media_jobs_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId         BigInt         @map("session_id") @db.BigInt
+  sourceJobId       String?        @map("source_job_id") @db.Uuid
+  kind              MediaJobKind
+  provider          String         @db.VarChar(64)
+  externalJobId     String?        @map("external_job_id") @db.VarChar(128)
+  idempotencyKey    String         @map("idempotency_key") @db.VarChar(200)
+  status            MediaJobStatus @default(QUEUED)
+  attemptCount      Int            @default(0) @map("attempt_count") @db.Integer
+  nextAttemptAt     DateTime?      @map("next_attempt_at") @db.Timestamptz(6)
+  lastError         String?        @map("last_error") @db.Text
+  resultStorageKey  String?        @map("result_storage_key") @db.Text
+  transcriptionText String?        @map("transcription_text") @db.Text
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt         DateTime?      @map("started_at") @db.Timestamptz(6)
+  completedAt       DateTime?      @map("completed_at") @db.Timestamptz(6)
+  updatedAt         DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  session     PrayerSession @relation("MediaJobSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "media_jobs_session_id_fkey")
+  sourceJob   MediaJob?     @relation("MediaJobSource", fields: [sourceJobId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "media_jobs_source_job_id_fkey")
+  derivedJobs MediaJob[]    @relation("MediaJobSource")
+
+  @@unique([idempotencyKey], map: "media_jobs_idempotency_key_key")
+  @@unique([provider, kind, externalJobId], map: "media_jobs_provider_kind_external_job_id_key")
+  @@unique([kind, sourceJobId], map: "media_jobs_kind_source_job_id_key")
+  @@map("media_jobs")
+  @@schema("prayer")
+}

@@ -1,0 +1,30 @@
+producer: prayer
+exchange: molitva.events
+compatibility: additive-only
+envelope:
+  required: [eventId, eventType, eventVersion, occurredAt, producer, correlationId, causationId, payload]
+events:
+  prayer.session.scheduled.v1:
+    owner: prayer
+    payload: [sessionId, scheduledAt]
+  prayer.session.updated.v1:
+    owner: prayer
+    payload: [sessionId, updatedAt]
+  prayer.session.started.v1:
+    owner: prayer
+    payload: [sessionId, startedAt]
+  prayer.session.cancelled.v1:
+    owner: prayer
+    payload: [sessionId, cancelledAt, reasonCode]
+  prayer.session.ended.v1:
+    owner: prayer
+    payload: [sessionId, endedAt]
+forbiddenPayloadFields:
+  - prayerText
+  - description
+  - participants
+  - email
+  - token
+  - secret
+  - authorization
+  - presignedUrl

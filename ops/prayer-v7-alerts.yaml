@@ -1,0 +1,22 @@
+groups:
+  - name: prayer-v7
+    rules:
+      - alert: PrayerEventOutboxLag
+        expr: prayer_event_outbox_pending > 0 and prayer_outbox_oldest_pending_seconds > 300
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: Prayer event outbox is delayed }
+      - alert: PrayerIdentityDlqGrowth
+        expr: increase(prayer_inbox_dlq_total[15m]) > 0
+        labels: { severity: critical }
+        annotations: { summary: Prayer Identity event reached DLQ }
+      - alert: PrayerNotificationDead
+        expr: prayer_notification_dead > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: Prayer notification command exhausted retries }
+      - alert: PrayerAssetCleanupBacklog
+        expr: prayer_orphan_deletion_backlog > 100
+        for: 15m
+        labels: { severity: warning }
+        annotations: { summary: Prayer object deletion backlog is growing }

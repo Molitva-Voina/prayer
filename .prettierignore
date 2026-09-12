@@ -1,0 +1,7 @@
+node_modules
+.pnpm-store
+.codebase-memory
+src/api/models/migrations
+tz*.md
+tz*_done.md
+pnpm-lock.yaml

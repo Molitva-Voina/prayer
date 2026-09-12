@@ -1,0 +1,23 @@
+/// Жалоба на сессию, её участника либо сообщение; цели связаны внутри prayer.
+model Report {
+  id               BigInt       @id(map: "reports_pkey") @default(autoincrement()) @db.BigInt
+  sessionId        BigInt       @map("session_id") @db.BigInt
+  reportedByUserId BigInt       @map("reported_by_user_id") @db.BigInt
+  targetUserId     BigInt?      @map("target_user_id") @db.BigInt
+  targetMessageId  BigInt?      @map("target_message_id") @db.BigInt
+  reason           String       @db.Text
+  status           ReportStatus @default(OPEN)
+  assignedToUserId BigInt?      @map("assigned_to_user_id") @db.BigInt
+  resolvedByUserId BigInt?      @map("resolved_by_user_id") @db.BigInt
+  resolution       String?      @db.Text
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedAt       DateTime?    @map("resolved_at") @db.Timestamptz(6)
+
+  session       PrayerSession   @relation("ReportSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "reports_session_id_fkey")
+  targetMessage SessionMessage? @relation("ReportTargetMessage", fields: [sessionId, targetMessageId], references: [sessionId, id], onDelete: Restrict, onUpdate: NoAction, map: "reports_session_id_target_message_id_fkey")
+  targetMember  SessionMember?  @relation("ReportTargetMember", fields: [sessionId, targetUserId], references: [sessionId, userId], onDelete: Restrict, onUpdate: NoAction, map: "reports_session_id_target_user_id_fkey")
+
+  @@index([status, createdAt], map: "idx_prayer_reports_queue")
+  @@map("reports")
+  @@schema("prayer")
+}

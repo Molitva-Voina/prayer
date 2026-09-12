@@ -1,0 +1,23 @@
+/// Текущее благословение; авторы/адресат — внешние ID. История хранится в ModerationEvent.
+/// SQL-only partial index: idx_prayer_approval_expiry: (status = 'pending'::prayer.approval_status)
+/// SQL-only partial index: idx_prayer_approval_queue: (status = 'pending'::prayer.approval_status)
+model SessionApproval {
+  sessionId         BigInt         @id(map: "session_approvals_pkey") @map("session_id") @db.BigInt
+  contentRevision   Int            @map("content_revision") @db.Integer
+  requestNumber     Int            @default(0) @map("request_number") @db.Integer
+  status            ApprovalStatus @default(NOT_REQUESTED)
+  requestedByUserId BigInt?        @map("requested_by_user_id") @db.BigInt
+  assignedToUserId  BigInt?        @map("assigned_to_user_id") @db.BigInt
+  reviewedByUserId  BigInt?        @map("reviewed_by_user_id") @db.BigInt
+  requestedAt       DateTime?      @map("requested_at") @db.Timestamptz(6)
+  expiresAt         DateTime?      @map("expires_at") @db.Timestamptz(6)
+  reviewedAt        DateTime?      @map("reviewed_at") @db.Timestamptz(6)
+  reason            String?        @db.Text
+  updatedAt         DateTime       @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  revisionSession PrayerSession @relation("SessionApprovalRevisionSession", fields: [sessionId, contentRevision], references: [id, contentRevision], onDelete: NoAction, onUpdate: NoAction, map: "session_approvals_session_id_content_revision_fkey")
+  session         PrayerSession @relation("SessionApprovalSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "session_approvals_session_id_fkey")
+
+  @@map("session_approvals")
+  @@schema("prayer")
+}

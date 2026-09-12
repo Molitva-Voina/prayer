@@ -1,0 +1,20 @@
+/// Идемпотентный inbox для подписанных событий внешних сервисов.
+model InboxEvent {
+  id           String    @id(map: "inbox_events_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  source       String    @db.VarChar(64)
+  eventId      String    @map("event_id") @db.VarChar(160)
+  payloadHash  String    @map("payload_hash") @db.VarChar(64)
+  type         String    @db.VarChar(120)
+  entityId     String?   @map("entity_id") @db.VarChar(160)
+  eventVersion BigInt?   @map("event_version") @db.BigInt
+  occurredAt   DateTime  @map("occurred_at") @db.Timestamptz(6)
+  state        String    @default("processing") @db.VarChar(20)
+  result       Json?     @db.JsonB
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedAt  DateTime? @map("processed_at") @db.Timestamptz(6)
+
+  @@unique([source, eventId], map: "inbox_events_source_event_id_key")
+  @@index([state, createdAt], map: "idx_inbox_events_state")
+  @@map("inbox_events")
+  @@schema("prayer")
+}

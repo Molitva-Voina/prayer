@@ -1,0 +1,184 @@
+const { toJsonSafe } = require('../../utils/json');
+
+const lower = (value) => (typeof value === 'string' ? value.toLowerCase() : value);
+const base = (session) => ({
+  id: String(session.id),
+  name: session.name,
+  visibility: lower(session.visibility),
+  format: lower(session.format),
+  urgency: lower(session.urgency),
+  status: lower(session.status),
+  coverAssetId: session.coverAssetId ? String(session.coverAssetId) : null,
+  plannedAt: session.plannedAt,
+  plannedEndAt: session.plannedEndAt,
+  startedAt: session.startedAt,
+  endedAt: session.endedAt,
+  createdByUserId: String(session.createdByUserId),
+  createdAt: session.createdAt,
+  updatedAt: session.updatedAt,
+});
+function sessionCard(session, { privateSummary = false } = {}) {
+  return {
+    ...base(session),
+    isPrivate: session.visibility !== 'PUBLIC',
+    interestCount: session._count?.likes ?? session.interestCount ?? 0,
+    ...(privateSummary ? {} : { description: session.description }),
+  };
+}
+function sessionDetail(session, auth) {
+  const member = session.members?.find((row) => String(row.userId) === auth?.userId);
+  return {
+    ...sessionCard(session),
+    description: session.description,
+    contentRevision: session.contentRevision,
+    prayerSource: lower(session.prayerSource),
+    prayerTextId: session.prayerTextId ? String(session.prayerTextId) : null,
+    prayerCategoryId: session.prayerCategoryId ? String(session.prayerCategoryId) : null,
+    prayer: {
+      name: session.prayerNameSnapshot,
+      text: session.prayerTextSnapshot,
+      categoryName: session.prayerCategoryNameSnapshot,
+    },
+    recordingRequested: session.recordingRequested,
+    transcriptionRequested: session.transcriptionRequested,
+    approval: session.approval ? approval(session.approval) : null,
+    integration: session.integration
+      ? {
+          provider: session.integration.provider,
+          status: lower(session.integration.status),
+          updatedAt: session.integration.updatedAt,
+        }
+      : null,
+    me: member
+      ? {
+          role: lower(member.role),
+          voiceRole: lower(member.voiceRole),
+          status: lower(member.status),
+          mediaAccessVersion: String(member.mediaAccessVersion),
+        }
+      : null,
+    capabilities: {
+      edit: Boolean(
+        auth && String(session.createdByUserId) === auth.userId && ['DRAFT', 'SCHEDULED'].includes(session.status),
+      ),
+      join: Boolean(auth && ['SCHEDULED', 'LIVE'].includes(session.status)),
+      moderate: Boolean(member && ['HOST', 'MODERATOR'].includes(member.role)),
+    },
+  };
+}
+function publicSessionCard(session) {
+  return {
+    id: String(session.id),
+    name: session.name,
+    description: session.description,
+    visibility: 'public',
+    format: lower(session.format),
+    urgency: lower(session.urgency),
+    status: lower(session.status),
+    coverAssetId: session.coverAssetId ? String(session.coverAssetId) : null,
+    plannedAt: session.plannedAt,
+    plannedEndAt: session.plannedEndAt,
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+    interestCount: session._count?.likes ?? session.interestCount ?? 0,
+    guestOnlineCount: session._count?.guestConnections ?? session.guestOnlineCount ?? 0,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+  };
+}
+function publicSessionDetail(session) {
+  return {
+    ...publicSessionCard(session),
+    prayerSource: lower(session.prayerSource),
+    prayer: {
+      name: session.prayerNameSnapshot,
+      text: session.prayerTextSnapshot,
+      categoryName: session.prayerCategoryNameSnapshot,
+    },
+    capabilities: { guestListen: session.status === 'LIVE' },
+  };
+}
+function approval(value) {
+  return {
+    status: lower(value.status),
+    contentRevision: value.contentRevision,
+    requestNumber: value.requestNumber,
+    requestedByUserId: value.requestedByUserId ? String(value.requestedByUserId) : null,
+    assignedToUserId: value.assignedToUserId ? String(value.assignedToUserId) : null,
+    reviewedByUserId: value.reviewedByUserId ? String(value.reviewedByUserId) : null,
+    requestedAt: value.requestedAt,
+    expiresAt: value.expiresAt,
+    reviewedAt: value.reviewedAt,
+    reason: value.reason,
+  };
+}
+function member(value, online = false, profile = null, includeBan = false) {
+  return {
+    userId: String(value.userId),
+    role: lower(value.role),
+    voiceRole: lower(value.voiceRole),
+    status: lower(value.status),
+    online,
+    joinedAt: value.joinedAt,
+    profile,
+    ...(includeBan
+      ? {
+          bannedAt: value.bannedAt,
+          bannedByUserId: value.bannedByUserId ? String(value.bannedByUserId) : null,
+          banReason: value.banReason,
+        }
+      : {}),
+  };
+}
+function message(value, includeModeration = false) {
+  return {
+    id: String(value.id),
+    sessionId: String(value.sessionId),
+    authorUserId: String(value.userId),
+    body: value.body,
+    status: lower(value.status),
+    createdAt: value.createdAt,
+    ...(includeModeration
+      ? {
+          moderatedByUserId: value.moderatedByUserId ? String(value.moderatedByUserId) : null,
+          moderatedAt: value.moderatedAt,
+          moderationReason: value.moderationReason,
+        }
+      : {}),
+  };
+}
+function publicMessage(value) {
+  return {
+    id: String(value.id),
+    sessionId: String(value.sessionId),
+    body: value.body,
+    status: lower(value.status),
+    createdAt: value.createdAt,
+  };
+}
+function mediaJob(value, operator = false) {
+  return {
+    id: value.id,
+    sessionId: String(value.sessionId),
+    kind: lower(value.kind),
+    status: lower(value.status),
+    sourceJobId: value.sourceJobId,
+    resultAvailable: value.status === 'SUCCEEDED',
+    createdAt: value.createdAt,
+    completedAt: value.completedAt,
+    ...(operator ? { provider: value.provider, attemptCount: value.attemptCount, lastError: value.lastError } : {}),
+  };
+}
+module.exports = {
+  lower,
+  sessionCard,
+  sessionDetail,
+  publicSessionCard,
+  publicSessionDetail,
+  approval,
+  member,
+  message,
+  publicMessage,
+  mediaJob,
+  safe: toJsonSafe,
+};

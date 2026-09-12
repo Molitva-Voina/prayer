@@ -1,0 +1,20 @@
+/// Короткоживущая сессия прямой загрузки в приватный временный префикс Prayer MinIO.
+model AssetUploadSession {
+  id               String    @id(map: "asset_upload_sessions_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerUserId      BigInt    @map("owner_user_id") @db.BigInt
+  objectKey        String    @unique(map: "asset_upload_sessions_object_key_key") @map("object_key") @db.Text
+  expectedByteSize BigInt    @map("expected_byte_size") @db.BigInt
+  expectedMimeType String    @map("expected_mime_type") @db.VarChar(100)
+  status           String    @default("pending") @db.VarChar(20)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
+  completedAssetId BigInt?   @map("completed_asset_id") @db.BigInt
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt      DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  completedAsset Asset? @relation("AssetUploadResult", fields: [completedAssetId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "asset_upload_sessions_completed_asset_id_fkey")
+
+  @@index([status, expiresAt], map: "idx_asset_upload_sessions_cleanup")
+  @@index([ownerUserId, createdAt(sort: Desc)], map: "idx_asset_upload_sessions_owner")
+  @@map("asset_upload_sessions")
+  @@schema("prayer")
+}

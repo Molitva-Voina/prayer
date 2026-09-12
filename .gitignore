@@ -1,0 +1,12 @@
+node_modules/
+.env
+npm-debug.log*
+coverage/
+.data/
+.pnpm-store/
+secrets/*
+tz*.md
+.idea
+.pnpm-store
+node_modules
+.codebase-memory

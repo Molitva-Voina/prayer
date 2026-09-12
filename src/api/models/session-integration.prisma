@@ -1,0 +1,16 @@
+/// Состояние комнаты внешнего медиасервера. PIN/TURN хранятся только в зашифрованном envelope.
+model SessionIntegration {
+  sessionId           BigInt          @id(map: "session_integrations_pkey") @map("session_id") @db.BigInt
+  provider            String          @db.VarChar(64)
+  mediaRoomExternalId String?         @map("media_room_external_id") @db.VarChar(128)
+  mediaCredentials    String?         @map("media_credentials") @db.Text
+  status              MediaRoomStatus @default(CREATING)
+  lastError           String?         @map("last_error") @db.Text
+  updatedAt           DateTime        @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  session PrayerSession @relation("SessionIntegrationSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "session_integrations_session_id_fkey")
+
+  @@unique([provider, mediaRoomExternalId], map: "session_integrations_provider_media_room_external_id_key")
+  @@map("session_integrations")
+  @@schema("prayer")
+}

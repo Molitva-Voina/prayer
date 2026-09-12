@@ -1,0 +1,11 @@
+/// Общие для всех API-процессов окна rate-limit.
+model RateLimitBucket {
+  bucketKey   String   @id(map: "rate_limit_buckets_pkey") @map("bucket_key") @db.VarChar(250)
+  windowStart DateTime @map("window_start") @db.Timestamptz(6)
+  count       Int      @default(0) @db.Integer
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@index([expiresAt], map: "idx_rate_limit_buckets_expiry")
+  @@map("rate_limit_buckets")
+  @@schema("prayer")
+}

@@ -1,0 +1,18 @@
+/// Неизменяемый аудит: создаётся триггерами. Не использовать update/delete.
+model ModerationEvent {
+  id          BigInt   @id(map: "moderation_events_pkey") @default(autoincrement()) @db.BigInt
+  sessionId   BigInt   @map("session_id") @db.BigInt
+  actorUserId BigInt?  @map("actor_user_id") @db.BigInt
+  actorType   String   @map("actor_type") @db.Text
+  action      String   @db.Text
+  entityType  String   @map("entity_type") @db.Text
+  beforeData  Json?    @map("before_data") @db.JsonB
+  afterData   Json?    @map("after_data") @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  session PrayerSession @relation("ModerationEventSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "moderation_events_session_id_fkey")
+
+  @@index([sessionId, id], map: "idx_prayer_events_session")
+  @@map("moderation_events")
+  @@schema("prayer")
+}

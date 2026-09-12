@@ -1,0 +1,29 @@
+/// Участник сессии. userId идентифицирует внешний аккаунт, relation ведёт только к prayer.
+/// SQL-only partial index: uq_prayer_host: (role = 'host'::prayer.member_role)
+model SessionMember {
+  sessionId          BigInt              @map("session_id") @db.BigInt
+  userId             BigInt              @map("user_id") @db.BigInt
+  role               SessionMemberRole   @default(MEMBER)
+  voiceRole          SessionVoiceRole    @default(LISTENER) @map("voice_role")
+  status             SessionMemberStatus @default(ACTIVE)
+  invitedByUserId    BigInt?             @map("invited_by_user_id") @db.BigInt
+  joinedAt           DateTime?           @map("joined_at") @db.Timestamptz(6)
+  leftAt             DateTime?           @map("left_at") @db.Timestamptz(6)
+  bannedAt           DateTime?           @map("banned_at") @db.Timestamptz(6)
+  bannedByUserId     BigInt?             @map("banned_by_user_id") @db.BigInt
+  banReason          String?             @map("ban_reason") @db.Text
+  mediaAccessVersion BigInt              @default(1) @map("media_access_version") @db.BigInt
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime            @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  reports         Report[]            @relation("ReportTargetMember")
+  connections     SessionConnection[] @relation("SessionConnectionMember")
+  session         PrayerSession       @relation("SessionMemberSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "session_members_session_id_fkey")
+  messages        SessionMessage[]    @relation("SessionMessageMember")
+  speakerRequests SpeakerRequest[]    @relation("SpeakerRequestMember")
+
+  @@id([sessionId, userId], map: "session_members_pkey")
+  @@index([userId, status, sessionId], map: "idx_prayer_members_user")
+  @@map("session_members")
+  @@schema("prayer")
+}

@@ -1,0 +1,153 @@
+enum ApprovalStatus {
+  NOT_REQUESTED @map("not_requested")
+  PENDING       @map("pending")
+  APPROVED      @map("approved")
+  REJECTED      @map("rejected")
+  REVOKED       @map("revoked")
+  EXPIRED       @map("expired")
+  WAIVED        @map("waived")
+
+  @@map("approval_status")
+  @@schema("prayer")
+}
+
+enum DeliveryStatus {
+  PENDING    @map("pending")
+  PROCESSING @map("processing")
+  DELIVERED  @map("delivered")
+  FAILED     @map("failed")
+
+  @@map("delivery_status")
+  @@schema("prayer")
+}
+
+enum MediaJobKind {
+  RECORDING     @map("recording")
+  TRANSCRIPTION @map("transcription")
+
+  @@map("job_kind")
+  @@schema("prayer")
+}
+
+enum MediaJobStatus {
+  QUEUED    @map("queued")
+  RUNNING   @map("running")
+  SUCCEEDED @map("succeeded")
+  FAILED    @map("failed")
+  CANCELLED @map("cancelled")
+
+  @@map("job_status")
+  @@schema("prayer")
+}
+
+enum SessionMemberRole {
+  HOST      @map("host")
+  MODERATOR @map("moderator")
+  MEMBER    @map("member")
+
+  @@map("member_role")
+  @@schema("prayer")
+}
+
+enum SessionMemberStatus {
+  INVITED @map("invited")
+  ACTIVE  @map("active")
+  LEFT    @map("left")
+  BANNED  @map("banned")
+
+  @@map("member_status")
+  @@schema("prayer")
+}
+
+enum MessageStatus {
+  PUBLISHED @map("published")
+  HIDDEN    @map("hidden")
+  DELETED   @map("deleted")
+
+  @@map("message_status")
+  @@schema("prayer")
+}
+
+enum PrayerSource {
+  CATALOG     @map("catalog")
+  CUSTOM      @map("custom")
+  UNSPECIFIED @map("unspecified")
+
+  @@map("prayer_source")
+  @@schema("prayer")
+}
+
+enum ReportStatus {
+  OPEN      @map("open")
+  REVIEWING @map("reviewing")
+  RESOLVED  @map("resolved")
+  DISMISSED @map("dismissed")
+
+  @@map("report_status")
+  @@schema("prayer")
+}
+
+enum SpeakerRequestStatus {
+  PENDING   @map("pending")
+  APPROVED  @map("approved")
+  REJECTED  @map("rejected")
+  CANCELLED @map("cancelled")
+
+  @@map("request_status")
+  @@schema("prayer")
+}
+
+enum MediaRoomStatus {
+  CREATING @map("creating")
+  READY    @map("ready")
+  CLOSING  @map("closing")
+  CLOSED   @map("closed")
+  FAILED   @map("failed")
+
+  @@map("room_status")
+  @@schema("prayer")
+}
+
+enum SessionFormat {
+  REGULAR @map("regular")
+  FAMILY  @map("family")
+
+  @@map("session_format")
+  @@schema("prayer")
+}
+
+enum SessionStatus {
+  DRAFT     @map("draft")
+  SCHEDULED @map("scheduled")
+  LIVE      @map("live")
+  FINISHED  @map("finished")
+  CANCELLED @map("cancelled")
+
+  @@map("session_status")
+  @@schema("prayer")
+}
+
+enum SessionUrgency {
+  NORMAL @map("normal")
+  SOS    @map("sos")
+
+  @@map("session_urgency")
+  @@schema("prayer")
+}
+
+enum SessionVisibility {
+  PUBLIC      @map("public")
+  PRIVATE     @map("private")
+  INVITE_ONLY @map("invite_only")
+
+  @@map("session_visibility")
+  @@schema("prayer")
+}
+
+enum SessionVoiceRole {
+  SPEAKER  @map("speaker")
+  LISTENER @map("listener")
+
+  @@map("voice_role")
+  @@schema("prayer")
+}

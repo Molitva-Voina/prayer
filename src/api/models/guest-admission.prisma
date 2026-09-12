@@ -1,0 +1,19 @@
+/// Краткоживущий гостевой допуск к одной публичной сессии. Сырой токен не хранится.
+model GuestAdmission {
+  id           String    @id(map: "guest_admissions_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId    BigInt    @map("session_id") @db.BigInt
+  tokenHash    String    @unique(map: "guest_admissions_token_hash_key") @map("token_hash") @db.VarChar(64)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt   DateTime? @map("last_used_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokeReason String?   @map("revoke_reason") @db.Text
+
+  session     PrayerSession     @relation("GuestAdmissionSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "guest_admissions_session_id_fkey")
+  connections GuestConnection[] @relation("GuestConnectionAdmission")
+
+  @@unique([id, sessionId], map: "guest_admissions_id_session_id_key")
+  @@index([sessionId, expiresAt], map: "idx_guest_admissions_expiry")
+  @@map("guest_admissions")
+  @@schema("prayer")
+}

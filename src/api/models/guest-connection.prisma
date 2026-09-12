@@ -1,0 +1,18 @@
+/// Анонимное listener-подключение, полностью отделённое от SessionMember и Identity.
+/// SQL-only partial indexes: idx_guest_connections_active, uq_guest_connections_active_admission.
+model GuestConnection {
+  id                 String    @id(map: "guest_connections_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId          BigInt    @map("session_id") @db.BigInt
+  admissionId        String    @map("admission_id") @db.Uuid
+  connectedAt        DateTime  @default(now()) @map("connected_at") @db.Timestamptz(6)
+  lastSeenAt         DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  disconnectedAt     DateTime? @map("disconnected_at") @db.Timestamptz(6)
+  disconnectReason   String?   @map("disconnect_reason") @db.Text
+  mediaAccessVersion BigInt    @default(1) @map("media_access_version") @db.BigInt
+
+  session   PrayerSession  @relation("GuestConnectionSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "guest_connections_session_id_fkey")
+  admission GuestAdmission @relation("GuestConnectionAdmission", fields: [admissionId, sessionId], references: [id, sessionId], onDelete: Restrict, onUpdate: NoAction, map: "guest_connections_admission_session_fkey")
+
+  @@map("guest_connections")
+  @@schema("prayer")
+}

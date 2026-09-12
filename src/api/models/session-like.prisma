@@ -1,0 +1,13 @@
+/// Буду участвовать (RSVP); не даёт членства или права входа.
+model SessionLike {
+  sessionId BigInt   @map("session_id") @db.BigInt
+  userId    BigInt   @map("user_id") @db.BigInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  session PrayerSession @relation("SessionLikeSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "session_likes_session_id_fkey")
+
+  @@id([sessionId, userId], map: "session_likes_pkey")
+  @@index([userId, sessionId], map: "idx_prayer_likes_user")
+  @@map("session_likes")
+  @@schema("prayer")
+}

@@ -1,0 +1,65 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const policy = require('../src/policies/session-policy');
+const presenters = require('../src/api/presenters');
+
+const auth = (userId, permissions = []) => ({ userId: String(userId), permissions: new Set(permissions) });
+const session = (visibility, members = []) => ({
+  id: 1n,
+  createdByUserId: 1n,
+  visibility,
+  status: 'SCHEDULED',
+  deletedAt: null,
+  members,
+});
+
+test('anonymous access is limited to public safe reading', () => {
+  assert.equal(policy.maySeeSummary(session('INVITE_ONLY'), null), false);
+  assert.equal(policy.maySeeSummary(session('INVITE_ONLY'), auth(3)), false);
+  assert.equal(policy.maySeeSummary(session('PRIVATE'), null), false);
+  assert.equal(policy.mayRead(session('PUBLIC'), null), true);
+  assert.equal(policy.mayRead({ ...session('PUBLIC'), status: 'DRAFT' }, null), false);
+  assert.equal(policy.maySeeSummary({ ...session('PUBLIC'), status: 'CANCELLED' }, null), false);
+  assert.equal(policy.mayRead(session('PRIVATE'), auth(3)), false);
+});
+
+test('former admitted member may read history while invited and banned members may not', () => {
+  assert.equal(policy.mayRead(session('INVITE_ONLY', [{ userId: 2n, status: 'LEFT' }]), auth(2)), true);
+  assert.equal(policy.mayRead(session('INVITE_ONLY', [{ userId: 2n, status: 'INVITED' }]), auth(2)), false);
+  assert.equal(policy.mayRead(session('PUBLIC', [{ userId: 2n, status: 'BANNED' }]), auth(2)), false);
+});
+
+test('local moderator cannot target another moderator and nobody can target host', () => {
+  const current = session('PUBLIC', [{ userId: 2n, status: 'ACTIVE', role: 'MODERATOR' }]);
+  assert.throws(() => policy.assertCanModerateTarget(current, auth(2), { userId: 3n, role: 'MODERATOR' }));
+  assert.throws(() => policy.assertCanModerateTarget(current, auth(1), { userId: 2n, role: 'HOST' }));
+});
+
+test('anonymous presenter is an explicit whitelist without internal or personal fields', () => {
+  const dto = presenters.publicSessionDetail({
+    ...session('PUBLIC'),
+    name: 'Public prayer',
+    description: 'Text',
+    format: 'REGULAR',
+    urgency: 'NORMAL',
+    prayerSource: 'CUSTOM',
+    prayerNameSnapshot: 'Prayer',
+    prayerTextSnapshot: 'Body',
+    prayerCategoryNameSnapshot: null,
+    contentRevision: 7,
+    approval: { reason: 'internal' },
+    integration: { mediaRoomExternalId: 'provider-room' },
+    coverAssetId: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    plannedAt: new Date(),
+    plannedEndAt: new Date(),
+    startedAt: null,
+    endedAt: null,
+    _count: { likes: 2, guestConnections: 1 },
+  });
+  assert.equal(dto.guestOnlineCount, 1);
+  for (const field of ['createdByUserId', 'contentRevision', 'approval', 'integration', 'me', 'recordingRequested']) {
+    assert.equal(Object.hasOwn(dto, field), false, field);
+  }
+});

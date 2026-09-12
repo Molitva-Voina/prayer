@@ -1,0 +1,1675 @@
+openapi: 3.1.0
+info:
+  title: Prayer Service API
+  version: 2.0.0
+  description: Public reading, guest listening, REST commands, SSE updates and protected service callbacks for shared prayer sessions.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - { name: Sessions }
+  - { name: Participation }
+  - { name: Guests }
+  - { name: Moderation }
+  - { name: Administration }
+  - { name: Internal }
+paths:
+  /sessions:
+    get:
+      tags: [Sessions]
+      security: [{ bearerAuth: [] }, {}]
+      operationId: listSessions
+      parameters:
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { name: status, in: query, schema: { type: string, example: scheduled, live } }
+        - { name: visibility, in: query, schema: { $ref: '#/components/schemas/Visibility' } }
+        - { name: format, in: query, schema: { $ref: '#/components/schemas/Format' } }
+        - { name: urgency, in: query, schema: { $ref: '#/components/schemas/Urgency' } }
+        - { name: categoryId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } }
+        - { name: q, in: query, schema: { type: string, maxLength: 150 } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '400': { $ref: '#/components/responses/Error' } }
+    post:
+      tags: [Sessions]
+      operationId: createSession
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CreateSession' } } } }
+      responses: { '201': { $ref: '#/components/responses/Success' }, '409': { $ref: '#/components/responses/Error' } }
+  /sessions/mine:
+    get:
+      tags: [Sessions]
+      operationId: listMySessions
+      parameters:
+        - {
+            name: scope,
+            in: query,
+            schema: { type: string, enum: [created, member, attended, interested], default: created },
+          }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/SessionStatus' } }
+        - { name: approvalStatus, in: query, schema: { $ref: '#/components/schemas/ApprovalStatus' } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses: { '200': { $ref: '#/components/responses/Success' } }
+  /sessions/{sessionId}:
+    parameters: [{ $ref: '#/components/parameters/SessionId' }]
+    get:
+      tags: [Sessions]
+      security: [{ bearerAuth: [] }, {}]
+      operationId: getSession
+      responses: { '200': { $ref: '#/components/responses/Success' }, '404': { $ref: '#/components/responses/Error' } }
+    patch:
+      tags: [Sessions]
+      operationId: updateSession
+      requestBody:
+        { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateSession' } } } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '409': { $ref: '#/components/responses/Error' } }
+    delete:
+      tags: [Sessions]
+      operationId: deleteSession
+      requestBody: { $ref: '#/components/requestBodies/Reason' }
+      responses: { '204': { description: Deleted }, '409': { $ref: '#/components/responses/Error' } }
+  /sessions/{sessionId}/schedule:
+    post:
+      tags: [Sessions]
+      operationId: scheduleSession
+      parameters: [{ $ref: '#/components/parameters/SessionId' }]
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      additionalProperties: false,
+                      required: [expectedRevision, plannedAt, plannedEndAt],
+                      properties:
+                        {
+                          expectedRevision: { type: integer, minimum: 1 },
+                          plannedAt: { type: string, format: date-time },
+                          plannedEndAt: { type: string, format: date-time },
+                        },
+                    },
+                },
+            },
+        }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '409': { $ref: '#/components/responses/Error' } }
+  /sessions/{sessionId}/unschedule:
+    post:
+      {
+        tags: [Sessions],
+        operationId: unscheduleSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Revision' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/start:
+    post:
+      {
+        tags: [Sessions],
+        operationId: startSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Revision' },
+        responses:
+          {
+            '200': { $ref: '#/components/responses/Success' },
+            '202': { $ref: '#/components/responses/Accepted' },
+            '409': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/finish:
+    post:
+      {
+        tags: [Sessions],
+        operationId: finishSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/cancel:
+    post:
+      {
+        tags: [Sessions],
+        operationId: cancelSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /assets:
+    post:
+      tags: [Sessions]
+      operationId: uploadAsset
+      deprecated: true
+      description: Development migration endpoint; disabled in production. Use upload sessions.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              multipart/form-data:
+                { schema: { type: object, required: [file], properties: { file: { type: string, format: binary } } } },
+            },
+        }
+      responses:
+        {
+          '201': { $ref: '#/components/responses/Success' },
+          '413': { $ref: '#/components/responses/Error' },
+          '415': { $ref: '#/components/responses/Error' },
+        }
+  /assets/upload-sessions:
+    post:
+      tags: [Sessions]
+      operationId: createAssetUploadSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mimeType, byteSize]
+              properties:
+                mimeType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+                byteSize: { type: integer, minimum: 1, maximum: 10485760 }
+      responses:
+        '201':
+          description: Owner-bound upload session and public S3 presigned PUT URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [uploadSessionId, uploadUrl, expiresAt, requiredHeaders]
+                    properties:
+                      uploadSessionId: { type: string, format: uuid }
+                      uploadUrl: { type: string, format: uri }
+                      expiresAt: { type: string, format: date-time }
+                      requiredHeaders:
+                        type: object
+                        additionalProperties: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+  /assets/upload-sessions/{uploadSessionId}/complete:
+    post:
+      tags: [Sessions]
+      operationId: completeAssetUploadSession
+      parameters:
+        - name: uploadSessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Success' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+  /assets/{assetId}/url:
+    get:
+      {
+        tags: [Sessions],
+        security: [{ bearerAuth: [] }, {}],
+        operationId: getAssetUrl,
+        parameters: [{ $ref: '#/components/parameters/AssetId' }],
+        responses:
+          {
+            '200': { $ref: '#/components/responses/Success' },
+            '401': { $ref: '#/components/responses/Error' },
+            '404': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/cover:
+    put:
+      {
+        tags: [Sessions],
+        operationId: setCover,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [assetId, expectedRevision],
+                        properties:
+                          { assetId: { $ref: '#/components/schemas/BigIntId' }, expectedRevision: { type: integer } },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    delete:
+      {
+        tags: [Sessions],
+        operationId: removeCover,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Revision' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/interest:
+    put:
+      {
+        tags: [Participation],
+        operationId: addInterest,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    delete:
+      {
+        tags: [Participation],
+        operationId: removeInterest,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '204': { description: Removed } },
+      }
+  /sessions/{sessionId}/join:
+    post:
+      {
+        tags: [Participation],
+        operationId: joinSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/leave:
+    post:
+      {
+        tags: [Participation],
+        operationId: leaveSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '204': { description: Left } },
+      }
+  /sessions/{sessionId}/invitations:
+    get:
+      {
+        tags: [Participation],
+        operationId: listInvitations,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    post:
+      tags: [Participation]
+      operationId: createInvitation
+      parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      additionalProperties: false,
+                      required: [expiresAt],
+                      properties:
+                        { expiresAt: { type: string, format: date-time }, maxUses: { type: integer, minimum: 1 } },
+                    },
+                },
+            },
+        }
+      responses: { '201': { $ref: '#/components/responses/Success' } }
+  /sessions/{sessionId}/invitations/{invitationId}:
+    delete:
+      {
+        tags: [Participation],
+        operationId: revokeInvitation,
+        parameters:
+          [
+            { $ref: '#/components/parameters/SessionId' },
+            { name: invitationId, in: path, required: true, schema: { $ref: '#/components/schemas/BigIntId' } },
+          ],
+        responses: { '204': { description: Revoked } },
+      }
+  /invitations/redeem:
+    post:
+      tags: [Participation]
+      operationId: redeemInvitation
+      requestBody:
+        {
+          required: true,
+          content:
+            {
+              application/json:
+                {
+                  schema:
+                    {
+                      type: object,
+                      additionalProperties: false,
+                      required: [token],
+                      properties: { token: { type: string, writeOnly: true } },
+                    },
+                  example: { token: secret-from-fragment },
+                },
+            },
+        }
+      responses:
+        {
+          '200': { $ref: '#/components/responses/Success' },
+          '409': { $ref: '#/components/responses/Error' },
+          '429': { $ref: '#/components/responses/Error' },
+        }
+  /sessions/{sessionId}/members:
+    get:
+      {
+        tags: [Participation],
+        operationId: listMembers,
+        parameters:
+          [
+            { $ref: '#/components/parameters/SessionId' },
+            { $ref: '#/components/parameters/Limit' },
+            { $ref: '#/components/parameters/Cursor' },
+            { name: status, in: query, schema: { type: string, enum: [invited, active, left, banned] } },
+            { name: online, in: query, schema: { type: boolean } },
+          ],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/connections:
+    post:
+      {
+        tags: [Participation],
+        operationId: createConnection,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/connections/{connectionId}/heartbeat:
+    put:
+      {
+        tags: [Participation],
+        operationId: heartbeat,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/ConnectionId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/connections/{connectionId}:
+    delete:
+      {
+        tags: [Participation],
+        operationId: closeConnection,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/ConnectionId' }],
+        responses: { '204': { description: Closed } },
+      }
+  /sessions/{sessionId}/connections/{connectionId}/media-token:
+    post:
+      {
+        tags: [Participation],
+        operationId: issueMediaToken,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/ConnectionId' }],
+        responses:
+          {
+            '200':
+              {
+                description: Role-scoped SFU room credentials,
+                content: { application/json: { schema: { $ref: '#/components/schemas/GuestMediaEnvelope' } } },
+              },
+            '429': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/guest-access:
+    post:
+      tags: [Guests]
+      security: []
+      operationId: createGuestAdmission
+      parameters:
+        [
+          { $ref: '#/components/parameters/SessionId' },
+          {
+            name: X-Guest-Challenge,
+            in: header,
+            required: false,
+            schema: { type: string, writeOnly: true },
+            description: Required only when the deployment enables a challenge provider,
+          },
+        ]
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false } } } }
+      responses:
+        '201':
+          {
+            description: Guest credential issued once,
+            content: { application/json: { schema: { $ref: '#/components/schemas/GuestAccessEnvelope' } } },
+          }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /sessions/{sessionId}/guest-connections:
+    post:
+      tags: [Guests]
+      security: [{ guestToken: [] }]
+      operationId: createGuestConnection
+      parameters: [{ $ref: '#/components/parameters/SessionId' }]
+      responses:
+        '200':
+          {
+            description: Existing active connection,
+            content: { application/json: { schema: { $ref: '#/components/schemas/GuestConnectionEnvelope' } } },
+          }
+        '201':
+          {
+            description: Guest place reserved,
+            content: { application/json: { schema: { $ref: '#/components/schemas/GuestConnectionEnvelope' } } },
+          }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /sessions/{sessionId}/guest-connections/{connectionId}/heartbeat:
+    put:
+      {
+        tags: [Guests],
+        security: [{ guestToken: [] }],
+        operationId: heartbeatGuestConnection,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/ConnectionId' }],
+        requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false } } } },
+        responses:
+          {
+            '200': { $ref: '#/components/responses/Success' },
+            '401': { $ref: '#/components/responses/Error' },
+            '409': { $ref: '#/components/responses/Error' },
+            '429': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/guest-connections/{connectionId}:
+    delete:
+      {
+        tags: [Guests],
+        security: [{ guestToken: [] }],
+        operationId: closeGuestConnection,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/ConnectionId' }],
+        responses:
+          {
+            '204': { description: Guest connection closed },
+            '401': { $ref: '#/components/responses/Error' },
+            '404': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/guest-connections/{connectionId}/media-token:
+    post:
+      {
+        tags: [Guests],
+        security: [{ guestToken: [] }],
+        operationId: issueGuestMediaToken,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/ConnectionId' }],
+        requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false } } } },
+        responses:
+          {
+            '200':
+              {
+                description: Listener-only media credential,
+                content: { application/json: { schema: { $ref: '#/components/schemas/GuestMediaEnvelope' } } },
+              },
+            '401': { $ref: '#/components/responses/Error' },
+            '409': { $ref: '#/components/responses/Error' },
+            '429': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/guest-admissions/{admissionId}:
+    delete:
+      {
+        tags: [Guests],
+        security: [{ bearerAuth: [] }],
+        operationId: revokeGuestAdmission,
+        parameters:
+          [
+            { $ref: '#/components/parameters/SessionId' },
+            { name: admissionId, in: path, required: true, schema: { type: string, format: uuid } },
+          ],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses:
+          {
+            '204': { description: Guest admission revoked },
+            '403': { $ref: '#/components/responses/Error' },
+            '404': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/guest-admissions:
+    get:
+      {
+        tags: [Guests],
+        security: [{ bearerAuth: [] }],
+        operationId: listGuestAdmissions,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses:
+          {
+            '200':
+              {
+                description: Token-free moderator view of guest admissions,
+                content: { application/json: { schema: { $ref: '#/components/schemas/SuccessEnvelope' } } },
+              },
+            '403': { $ref: '#/components/responses/Error' },
+            '404': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/approval:
+    get:
+      {
+        tags: [Sessions],
+        operationId: getApproval,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/approval/submit:
+    post:
+      {
+        tags: [Sessions],
+        operationId: submitApproval,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [expectedRevision],
+                        properties:
+                          {
+                            expectedRevision: { type: integer, minimum: 1 },
+                            assignedToUserId: { $ref: '#/components/schemas/BigIntId' },
+                          },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/messages:
+    get:
+      {
+        tags: [Participation],
+        security: [{ bearerAuth: [] }, {}],
+        operationId: listMessages,
+        parameters:
+          [
+            { $ref: '#/components/parameters/SessionId' },
+            { $ref: '#/components/parameters/Limit' },
+            { name: afterId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } },
+            { name: beforeId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } },
+          ],
+        responses:
+          {
+            '200': { $ref: '#/components/responses/Success' },
+            '401': { $ref: '#/components/responses/Error' },
+            '404': { $ref: '#/components/responses/Error' },
+          },
+      }
+    post:
+      {
+        tags: [Participation],
+        operationId: createMessage,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        additionalProperties: false,
+                        required: [text, clientMessageId],
+                        properties:
+                          {
+                            text: { type: string, minLength: 1, maxLength: 500 },
+                            clientMessageId: { type: string, format: uuid },
+                          },
+                      },
+                    example: { text: Помолимся вместе, clientMessageId: 9b5c4a63-1f4a-4c85-8700-ffcbcc2a0b70 },
+                  },
+              },
+          },
+        responses:
+          { '201': { $ref: '#/components/responses/Success' }, '409': { $ref: '#/components/responses/Error' } },
+      }
+  /sessions/{sessionId}/speaker-requests:
+    post:
+      {
+        tags: [Participation],
+        operationId: raiseHand,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/speaker-requests/mine:
+    get:
+      {
+        tags: [Participation],
+        operationId: mySpeakerRequests,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/speaker-requests/{requestId}/cancel:
+    post:
+      {
+        tags: [Participation],
+        operationId: cancelSpeakerRequest,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/RequestId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/reports:
+    post:
+      {
+        tags: [Participation],
+        operationId: createReport,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        additionalProperties: false,
+                        required: [reason],
+                        properties:
+                          {
+                            reason: { $ref: '#/components/schemas/Reason' },
+                            targetUserId: { $ref: '#/components/schemas/BigIntId' },
+                            targetMessageId: { $ref: '#/components/schemas/BigIntId' },
+                          },
+                      },
+                  },
+              },
+          },
+        responses: { '201': { $ref: '#/components/responses/Success' } },
+      }
+  /reports/mine:
+    get:
+      {
+        tags: [Participation],
+        operationId: myReports,
+        parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/media-jobs:
+    get:
+      {
+        tags: [Participation],
+        operationId: listMediaJobs,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /sessions/{sessionId}/media-jobs/{jobId}/playback:
+    get:
+      {
+        tags: [Participation],
+        operationId: getPlayback,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/JobId' }],
+        responses:
+          { '200': { $ref: '#/components/responses/Success' }, '409': { $ref: '#/components/responses/Error' } },
+      }
+  /sessions/{sessionId}/media-jobs/{jobId}/transcription:
+    get:
+      {
+        tags: [Participation],
+        operationId: getTranscription,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/JobId' }],
+        responses:
+          {
+            '200':
+              {
+                description: Stored transcription text,
+                content:
+                  {
+                    application/json:
+                      {
+                        schema:
+                          {
+                            allOf:
+                              [
+                                { $ref: '#/components/schemas/SuccessEnvelope' },
+                                {
+                                  type: object,
+                                  properties:
+                                    {
+                                      data:
+                                        {
+                                          type: object,
+                                          required: [text, completedAt],
+                                          properties:
+                                            {
+                                              text: { type: string },
+                                              completedAt: { type: string, format: date-time },
+                                            },
+                                        },
+                                    },
+                                },
+                              ],
+                          },
+                      },
+                  },
+              },
+            '409': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /sessions/{sessionId}/events:
+    get:
+      {
+        tags: [Participation],
+        security: [{ bearerAuth: [] }, {}],
+        operationId: sessionEvents,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses:
+          {
+            '200':
+              {
+                description: SSE stream with a safe anonymous projection,
+                content:
+                  {
+                    text/event-stream:
+                      { schema: { type: string }, example: "event: session.updated\ndata: {\"eventId\":\"...\"}" },
+                  },
+              },
+            '401': { $ref: '#/components/responses/Error' },
+            '404': { $ref: '#/components/responses/Error' },
+          },
+      }
+  /moderation/approvals:
+    get:
+      {
+        tags: [Moderation],
+        operationId: approvalQueue,
+        parameters:
+          [
+            { name: status, in: query, schema: { $ref: '#/components/schemas/ApprovalStatus' } },
+            { name: assignedTo, in: query, schema: { type: string } },
+            { $ref: '#/components/parameters/Limit' },
+            { $ref: '#/components/parameters/Cursor' },
+          ],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}:
+    get:
+      {
+        tags: [Moderation],
+        operationId: getReviewSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/approval/assignee:
+    put:
+      {
+        tags: [Moderation],
+        operationId: assignApproval,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/ApprovalDecision' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/approval/approve:
+    post:
+      {
+        tags: [Moderation],
+        operationId: approveSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/ApprovalDecision' },
+        responses:
+          { '200': { $ref: '#/components/responses/Success' }, '409': { $ref: '#/components/responses/Error' } },
+      }
+  /moderation/sessions/{sessionId}/approval/reject:
+    post:
+      {
+        tags: [Moderation],
+        operationId: rejectSession,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/ApprovalDecisionWithReason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/approval/revoke:
+    post:
+      {
+        tags: [Moderation],
+        operationId: revokeApproval,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/ApprovalDecisionWithReason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/messages:
+    get:
+      {
+        tags: [Moderation],
+        operationId: moderationMessages,
+        parameters:
+          [
+            { $ref: '#/components/parameters/SessionId' },
+            { $ref: '#/components/parameters/Limit' },
+            { $ref: '#/components/parameters/Cursor' },
+          ],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/messages/{messageId}:
+    patch:
+      {
+        tags: [Moderation],
+        operationId: moderateMessage,
+        parameters:
+          [
+            { $ref: '#/components/parameters/SessionId' },
+            { name: messageId, in: path, required: true, schema: { $ref: '#/components/schemas/BigIntId' } },
+          ],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [status, reason],
+                        properties:
+                          {
+                            status: { type: string, enum: [published, hidden, deleted] },
+                            reason: { $ref: '#/components/schemas/Reason' },
+                          },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/members/{userId}/ban:
+    put:
+      {
+        tags: [Moderation],
+        operationId: banMember,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/UserId' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+    delete:
+      {
+        tags: [Moderation],
+        operationId: unbanMember,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/UserId' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/members/{userId}/voice-role:
+    put:
+      {
+        tags: [Moderation],
+        operationId: setVoiceRole,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/UserId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [voiceRole, reason],
+                        properties:
+                          {
+                            voiceRole: { type: string, enum: [speaker, listener] },
+                            reason: { $ref: '#/components/schemas/Reason' },
+                          },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/members/{userId}/role:
+    put:
+      {
+        tags: [Moderation],
+        operationId: setMemberRole,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/UserId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [role, reason],
+                        properties:
+                          {
+                            role: { type: string, enum: [moderator, member] },
+                            reason: { $ref: '#/components/schemas/Reason' },
+                          },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/speaker-requests:
+    get:
+      {
+        tags: [Moderation],
+        operationId: speakerQueue,
+        parameters:
+          [
+            { $ref: '#/components/parameters/SessionId' },
+            { $ref: '#/components/parameters/Limit' },
+            { $ref: '#/components/parameters/Cursor' },
+          ],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/speaker-requests/{requestId}/approve:
+    post:
+      {
+        tags: [Moderation],
+        operationId: approveSpeaker,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/RequestId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/speaker-requests/{requestId}/reject:
+    post:
+      {
+        tags: [Moderation],
+        operationId: rejectSpeaker,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/RequestId' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/reports:
+    get:
+      {
+        tags: [Moderation],
+        operationId: moderationReports,
+        parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/reports/{reportId}:
+    get:
+      {
+        tags: [Moderation],
+        operationId: getReport,
+        parameters: [{ $ref: '#/components/parameters/ReportId' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/reports/{reportId}/assignee:
+    put:
+      {
+        tags: [Moderation],
+        operationId: assignReport,
+        parameters: [{ $ref: '#/components/parameters/ReportId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [assignedToUserId],
+                        properties: { assignedToUserId: { $ref: '#/components/schemas/BigIntId' } },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/reports/{reportId}/resolve:
+    post:
+      {
+        tags: [Moderation],
+        operationId: resolveReport,
+        parameters: [{ $ref: '#/components/parameters/ReportId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [resolution],
+                        properties:
+                          {
+                            resolution: { $ref: '#/components/schemas/Reason' },
+                            action:
+                              { type: string, enum: [none, hide_message, ban_member, finish_session], default: none },
+                          },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/reports/{reportId}/dismiss:
+    post:
+      {
+        tags: [Moderation],
+        operationId: dismissReport,
+        parameters: [{ $ref: '#/components/parameters/ReportId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [resolution],
+                        properties: { resolution: { $ref: '#/components/schemas/Reason' } },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /admin/sessions:
+    get:
+      {
+        tags: [Administration],
+        operationId: adminSessions,
+        parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' }],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /admin/sessions/{sessionId}/cancel:
+    post:
+      {
+        tags: [Administration],
+        operationId: adminCancel,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /admin/sessions/{sessionId}/finish:
+    post:
+      {
+        tags: [Administration],
+        operationId: adminFinish,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /admin/sessions/{sessionId}:
+    delete:
+      {
+        tags: [Administration],
+        operationId: adminDelete,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '204': { description: Deleted } },
+      }
+  /admin/sessions/{sessionId}/audit:
+    get:
+      {
+        tags: [Administration],
+        operationId: audit,
+        parameters:
+          [
+            { $ref: '#/components/parameters/SessionId' },
+            { $ref: '#/components/parameters/Limit' },
+            { $ref: '#/components/parameters/Cursor' },
+          ],
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /admin/media-jobs:
+    get:
+      {
+        tags: [Administration],
+        operationId: adminMediaJobs,
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /admin/media-jobs/{jobId}/retry:
+    post:
+      {
+        tags: [Administration],
+        operationId: retryMediaJob,
+        parameters: [{ $ref: '#/components/parameters/JobId' }, { $ref: '#/components/parameters/IdempotencyKey' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '202': { $ref: '#/components/responses/Accepted' } },
+      }
+  /admin/outbox:
+    get:
+      {
+        tags: [Administration],
+        operationId: adminOutbox,
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /admin/outbox/{eventId}/retry:
+    post:
+      {
+        tags: [Administration],
+        operationId: retryOutbox,
+        parameters:
+          [
+            { name: eventId, in: path, required: true, schema: { type: string, format: uuid } },
+            { $ref: '#/components/parameters/IdempotencyKey' },
+          ],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '202': { $ref: '#/components/responses/Accepted' } },
+      }
+  /admin/sessions/{sessionId}/media/reconcile:
+    post:
+      {
+        tags: [Administration],
+        operationId: reconcileMedia,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }],
+        requestBody: { $ref: '#/components/requestBodies/Reason' },
+        responses: { '202': { $ref: '#/components/responses/Accepted' } },
+      }
+  /internal/v1/media/record:
+    post:
+      servers: [{ url: / }]
+      tags: [Internal]
+      security: []
+      operationId: legacyMediaRecordCallback
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/MediaRecordNotification' } } },
+        }
+      responses:
+        {
+          '200': { description: Accepted },
+          '401': { $ref: '#/components/responses/Error' },
+          '409': { $ref: '#/components/responses/Error' },
+        }
+  /internal/v1/transcription/result:
+    post:
+      servers: [{ url: / }]
+      tags: [Internal]
+      security: []
+      operationId: legacyTranscriptionResultCallback
+      deprecated: true
+      description: Disabled unless TRANSCRIPTION_CALLBACK_SECRET is configured; use RabbitMQ result events.
+      requestBody:
+        {
+          required: true,
+          content: { application/json: { schema: { $ref: '#/components/schemas/TranscriptionResultNotification' } } },
+        }
+      responses:
+        {
+          '200': { description: Transcription stored or identical callback already processed },
+          '400': { $ref: '#/components/responses/Error' },
+          '401': { $ref: '#/components/responses/Error' },
+          '404': { $ref: '#/components/responses/Error' },
+          '409': { $ref: '#/components/responses/Error' },
+        }
+  /internal/v1/media/{provider}/events:
+    post:
+      servers: [{ url: / }]
+      tags: [Internal]
+      security: []
+      operationId: mediaCallback
+      parameters:
+        [
+          { name: provider, in: path, required: true, schema: { type: string } },
+          { name: X-Callback-Timestamp, in: header, required: true, schema: { type: integer } },
+          { name: X-Callback-Signature, in: header, required: true, schema: { type: string } },
+        ]
+      requestBody:
+        { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MediaEvent' } } } }
+      responses:
+        {
+          '200': { $ref: '#/components/responses/Success' },
+          '401': { $ref: '#/components/responses/Error' },
+          '409': { $ref: '#/components/responses/Error' },
+        }
+  /internal/v1/identity/events:
+    post:
+      servers: [{ url: / }]
+      tags: [Internal]
+      security: []
+      operationId: identityCallback
+      requestBody:
+        { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/IdentityEvent' } } } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '401': { $ref: '#/components/responses/Error' } }
+  /health:
+    get:
+      {
+        servers: [{ url: / }],
+        security: [],
+        operationId: health,
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /ready:
+    get:
+      {
+        servers: [{ url: / }],
+        security: [],
+        operationId: readiness,
+        responses:
+          { '200': { $ref: '#/components/responses/Success' }, '503': { $ref: '#/components/responses/Error' } },
+      }
+  /metrics:
+    get:
+      {
+        servers: [{ url: / }],
+        security: [{ metricsAuth: [] }],
+        operationId: metrics,
+        responses:
+          {
+            '200': { description: Prometheus text metrics, content: { text/plain: { schema: { type: string } } } },
+            '401': { $ref: '#/components/responses/Error' },
+          },
+      }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: access-token }
+    metricsAuth: { type: http, scheme: bearer, bearerFormat: opaque monitoring credential }
+    guestToken:
+      {
+        type: apiKey,
+        in: header,
+        name: X-Guest-Token,
+        description: Opaque Prayer credential scoped to one public live session,
+      }
+  parameters:
+    SessionId: { name: sessionId, in: path, required: true, schema: { $ref: '#/components/schemas/BigIntId' } }
+    AssetId: { name: assetId, in: path, required: true, schema: { $ref: '#/components/schemas/BigIntId' } }
+    UserId: { name: userId, in: path, required: true, schema: { $ref: '#/components/schemas/BigIntId' } }
+    RequestId: { name: requestId, in: path, required: true, schema: { $ref: '#/components/schemas/BigIntId' } }
+    ReportId: { name: reportId, in: path, required: true, schema: { $ref: '#/components/schemas/BigIntId' } }
+    JobId: { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+    ConnectionId: { name: connectionId, in: path, required: true, schema: { type: string, format: uuid } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    Cursor: { name: cursor, in: query, schema: { type: string, description: Opaque cursor } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
+  requestBodies:
+    Reason:
+      {
+        required: true,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    type: object,
+                    additionalProperties: false,
+                    required: [reason],
+                    properties: { reason: { $ref: '#/components/schemas/Reason' } },
+                  },
+                example: { reason: Нарушение правил },
+              },
+          },
+      }
+    Revision:
+      {
+        required: true,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    type: object,
+                    additionalProperties: false,
+                    required: [expectedRevision],
+                    properties: { expectedRevision: { type: integer, minimum: 1 } },
+                  },
+                example: { expectedRevision: 2 },
+              },
+          },
+      }
+    ApprovalDecision:
+      {
+        required: true,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    type: object,
+                    required: [expectedRevision, expectedRequestNumber],
+                    properties:
+                      {
+                        expectedRevision: { type: integer, minimum: 1 },
+                        expectedRequestNumber: { type: integer, minimum: 0 },
+                        assignedToUserId: { $ref: '#/components/schemas/BigIntId' },
+                      },
+                  },
+              },
+          },
+      }
+    ApprovalDecisionWithReason:
+      {
+        required: true,
+        content:
+          {
+            application/json:
+              {
+                schema:
+                  {
+                    type: object,
+                    required: [expectedRevision, expectedRequestNumber, reason],
+                    properties:
+                      {
+                        expectedRevision: { type: integer, minimum: 1 },
+                        expectedRequestNumber: { type: integer, minimum: 0 },
+                        reason: { $ref: '#/components/schemas/Reason' },
+                      },
+                  },
+              },
+          },
+      }
+  responses:
+    Success:
+      {
+        description: Success,
+        content: { application/json: { schema: { $ref: '#/components/schemas/SuccessEnvelope' } } },
+      }
+    Accepted:
+      {
+        description: Accepted for asynchronous processing,
+        content: { application/json: { schema: { $ref: '#/components/schemas/SuccessEnvelope' } } },
+      }
+    Error:
+      {
+        description: Error,
+        content:
+          {
+            application/json:
+              {
+                schema: { $ref: '#/components/schemas/ErrorEnvelope' },
+                example:
+                  {
+                    error:
+                      {
+                        code: STATE_CONFLICT,
+                        message: Конфликт состояния,
+                        details: [],
+                        requestId: 5ad8afae-df31-4201-a3d5-e375acde9459,
+                      },
+                  },
+              },
+          },
+      }
+  schemas:
+    BigIntId: { type: string, pattern: '^[1-9][0-9]*$', example: '9223372036854775807' }
+    Reason: { type: string, minLength: 1, maxLength: 2000 }
+    Visibility: { type: string, enum: [public, private, invite_only] }
+    Format: { type: string, enum: [regular, family] }
+    Urgency: { type: string, enum: [normal, sos] }
+    SessionStatus: { type: string, enum: [draft, scheduled, live, finished, cancelled] }
+    ApprovalStatus: { type: string, enum: [not_requested, pending, approved, rejected, revoked, expired, waived] }
+    GuestAccessEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          {
+            type: object,
+            additionalProperties: false,
+            required: [guestToken, expiresAt],
+            properties:
+              {
+                guestToken: { type: string, minLength: 43, writeOnly: true },
+                expiresAt: { type: string, format: date-time },
+              },
+          }
+        meta: { type: object, required: [requestId], properties: { requestId: { type: string, format: uuid } } }
+    GuestConnectionEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          {
+            type: object,
+            additionalProperties: false,
+            required: [connectionId, role, heartbeatIntervalSeconds, presenceTtlSeconds],
+            properties:
+              {
+                connectionId: { type: string, format: uuid },
+                role: { type: string, const: listener },
+                heartbeatIntervalSeconds: { type: integer, minimum: 1 },
+                presenceTtlSeconds: { type: integer, minimum: 5 },
+              },
+          }
+        meta: { type: object, required: [requestId], properties: { requestId: { type: string, format: uuid } } }
+    GuestMediaEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          {
+            type: object,
+            required: [websocketUrl, roomID, pin, coturn_user, coturn_pass, role, capabilities, expiresAt],
+            properties:
+              {
+                websocketUrl: { type: string, format: uri, pattern: '^wss?://' },
+                roomID: { type: integer, minimum: 1, maximum: 4294967295 },
+                pin: { type: string },
+                coturn_user: { type: string },
+                coturn_pass: { type: string },
+                role: { type: string, enum: [listener, speaker] },
+                capabilities:
+                  {
+                    type: object,
+                    additionalProperties: false,
+                    required: [subscribe, publish],
+                    properties: { subscribe: { type: boolean, const: true }, publish: { type: boolean, const: false } },
+                  },
+                expiresAt: { type: string, format: date-time },
+              },
+          }
+        meta: { type: object, required: [requestId], properties: { requestId: { type: string, format: uuid } } }
+    CreateSession:
+      type: object
+      additionalProperties: false
+      required: [clientRequestKey, name]
+      properties:
+        clientRequestKey: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 150 }
+        description: { type: string, maxLength: 10000 }
+        visibility: { $ref: '#/components/schemas/Visibility' }
+        format: { $ref: '#/components/schemas/Format' }
+        urgency: { $ref: '#/components/schemas/Urgency' }
+        prayerSource: { type: string, enum: [catalog, custom, unspecified] }
+        prayerTextId: { $ref: '#/components/schemas/BigIntId' }
+        prayerCategoryId: { $ref: '#/components/schemas/BigIntId' }
+        customPrayerName: { type: string, maxLength: 200 }
+        customPrayerText: { type: string, maxLength: 100000 }
+        plannedAt: { type: string, format: date-time }
+        plannedEndAt: { type: string, format: date-time }
+        recordingRequested: { type: boolean, default: false }
+        transcriptionRequested: { type: boolean, default: false }
+        assignedToUserId: { $ref: '#/components/schemas/BigIntId' }
+        coverAssetId: { $ref: '#/components/schemas/BigIntId' }
+    UpdateSession:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: { type: integer, minimum: 1 }
+        name: { type: string, minLength: 1, maxLength: 150 }
+        description: { type: string, maxLength: 10000 }
+        visibility: { $ref: '#/components/schemas/Visibility' }
+        format: { $ref: '#/components/schemas/Format' }
+        urgency: { $ref: '#/components/schemas/Urgency' }
+        prayerSource: { type: string, enum: [catalog, custom, unspecified] }
+        prayerTextId: { $ref: '#/components/schemas/BigIntId' }
+        prayerCategoryId: { $ref: '#/components/schemas/BigIntId' }
+        customPrayerName: { type: string, maxLength: 200 }
+        customPrayerText: { type: string, maxLength: 100000 }
+        plannedAt: { type: [string, 'null'], format: date-time }
+        plannedEndAt: { type: [string, 'null'], format: date-time }
+        recordingRequested: { type: boolean }
+        transcriptionRequested: { type: boolean }
+        assignedToUserId: { type: [string, 'null'], pattern: '^[1-9][0-9]*$' }
+        coverAssetId: { $ref: '#/components/schemas/BigIntId' }
+    SuccessEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        {
+          data: {},
+          meta:
+            {
+              type: object,
+              required: [requestId],
+              properties: { requestId: { type: string, format: uuid }, nextCursor: { type: [string, 'null'] } },
+            },
+        }
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        {
+          error:
+            {
+              type: object,
+              required: [code, message, details, requestId],
+              properties:
+                {
+                  code:
+                    {
+                      type: string,
+                      enum:
+                        [
+                          AUTH_REQUIRED,
+                          AUTH_INVALID,
+                          SERVICE_AUTH_REQUIRED,
+                          SERVICE_AUTH_INVALID,
+                          SERVICE_PERMISSION_REQUIRED,
+                          METRICS_AUTH_REQUIRED,
+                          METRICS_TOKEN_INVALID,
+                          VALIDATION_FAILED,
+                          JSON_INVALID,
+                          PAYLOAD_TOO_LARGE,
+                          RESOURCE_NOT_FOUND,
+                          RESOURCE_CONFLICT,
+                          STATE_CONFLICT,
+                          DEPENDENCY_UNAVAILABLE,
+                          DATABASE_UNAVAILABLE,
+                          INTERNAL_ERROR,
+                          SESSION_NOT_FOUND,
+                          SESSION_NOT_LIVE,
+                          GUEST_TOKEN_INVALID,
+                          GUEST_CONNECTION_NOT_FOUND,
+                          GUEST_CONNECTION_CLOSED,
+                          GUEST_CONNECTION_EXPIRED,
+                          GUEST_CAPACITY_REACHED,
+                          GUEST_CHALLENGE_REQUIRED,
+                          GUEST_CHALLENGE_FAILED,
+                          ACCESS_DENIED,
+                          MEMBER_BANNED,
+                          REVISION_CONFLICT,
+                          APPROVAL_REQUIRED,
+                          APPROVAL_EXPIRED,
+                          INVITATION_INVALID,
+                          INVITATION_EXHAUSTED,
+                          IDEMPOTENCY_CONFLICT,
+                        ],
+                    },
+                  message: { type: string },
+                  details: { type: array, items: {} },
+                  requestId: { type: string, format: uuid },
+                },
+            },
+        }
+    MediaRecordNotification:
+      type: object
+      additionalProperties: false
+      required: [type, pass, method, data]
+      properties:
+        type: { type: string, const: mediaserver }
+        pass: { type: string, writeOnly: true }
+        method: { type: string, const: reportSaveMediaTranslation }
+        data:
+          type: object
+          additionalProperties: false
+          required: [roomID, mediaUrl]
+          properties:
+            roomID: { type: integer, minimum: 1, maximum: 4294967295 }
+            mediaUrl: { type: string, pattern: '^/getRecord/[^/]+$' }
+    TranscriptionResultNotification:
+      type: object
+      additionalProperties: false
+      required: [type, pass, method, data]
+      properties:
+        type: { type: string, const: transcribation }
+        pass: { type: string, writeOnly: true }
+        method: { type: string, const: reportSaveMediaTranscribation }
+        data:
+          type: object
+          additionalProperties: false
+          required: [roomID, transcribation]
+          properties:
+            roomID: { type: integer, minimum: 1, maximum: 4294967295 }
+            transcribation: { type: string, minLength: 1, maxLength: 1000000 }
+    MediaEvent:
+      type: object
+      required: [eventId, type, occurredAt, sessionId]
+      properties:
+        {
+          eventId: { type: string },
+          type:
+            {
+              type: string,
+              enum:
+                [
+                  room.ready,
+                  room.failed,
+                  room.closed,
+                  recording.succeeded,
+                  recording.failed,
+                  transcription.succeeded,
+                  transcription.failed,
+                ],
+            },
+          occurredAt: { type: string, format: date-time },
+          sessionId: { $ref: '#/components/schemas/BigIntId' },
+          externalRoomId: { type: string },
+          jobId: { type: string, format: uuid },
+          result:
+            {
+              type: object,
+              additionalProperties: false,
+              properties:
+                {
+                  externalJobId: { type: string },
+                  storageKey: { type: string },
+                  transcriptionText: { type: string },
+                  error: { type: string },
+                },
+            },
+        }
+    IdentityEvent:
+      type: object
+      required: [eventId, type, userId, version, occurredAt]
+      properties:
+        {
+          eventId: { type: string },
+          type:
+            {
+              type: string,
+              enum:
+                [account.blocked, account.unblocked, account.restored, account.deleted, account.permissions_changed],
+            },
+          userId: { $ref: '#/components/schemas/BigIntId' },
+          version: { $ref: '#/components/schemas/BigIntId' },
+          occurredAt: { type: string, format: date-time },
+        }

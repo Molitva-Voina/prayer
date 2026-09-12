@@ -1,0 +1,65 @@
+services:
+  prayer:
+    environment: &prayer-production-environment
+      NODE_ENV: production
+      DOCKER: ${DOCKER:?DOCKER must be true or false}
+      DATABASE_URL: postgresql://prayer:${PRAYER_POSTGRES_PASSWORD:?set PRAYER_POSTGRES_PASSWORD}@prayer-db:5432/prayer?schema=prayer
+      IDENTITY_BASE_URL: ${IDENTITY_BASE_URL:?set IDENTITY_BASE_URL}
+      CONTENT_BASE_URL: ${CONTENT_BASE_URL:?set CONTENT_BASE_URL}
+      MEDIA_BASE_URL: ${MEDIA_BASE_URL:?set MEDIA_BASE_URL}
+      MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:?set MEDIA_PUBLIC_BASE_URL}
+      NOTIFICATIONS_BASE_URL: ${NOTIFICATIONS_BASE_URL:?set NOTIFICATIONS_BASE_URL}
+      PRAYER_PUBLIC_BASE_URL: ${PRAYER_PUBLIC_BASE_URL:?set PRAYER_PUBLIC_BASE_URL}
+      PRAYER_S3_INTERNAL_ENDPOINT: ${PRAYER_S3_INTERNAL_ENDPOINT:?set PRAYER_S3_INTERNAL_ENDPOINT}
+      PRAYER_S3_PUBLIC_ENDPOINT: ${PRAYER_S3_PUBLIC_ENDPOINT:?set PRAYER_S3_PUBLIC_ENDPOINT}
+      PRAYER_S3_ACCESS_KEY: ${PRAYER_S3_ACCESS_KEY:?set PRAYER_S3_ACCESS_KEY}
+      PRAYER_S3_SECRET_KEY: ${PRAYER_S3_SECRET_KEY:?set PRAYER_S3_SECRET_KEY}
+      RABBITMQ_URL: ${PRAYER_RABBITMQ_URL:?set PRAYER_RABBITMQ_URL}
+      RABBITMQ_PASSWORD_FILE: /run/secrets/rabbitmq_password
+      RABBITMQ_TLS_CA_FILE: /run/secrets/rabbitmq_tls_ca
+      RABBITMQ_TLS_CERT_FILE: /run/secrets/rabbitmq_tls_cert
+      RABBITMQ_TLS_KEY_FILE: /run/secrets/rabbitmq_tls_key
+      RABBITMQ_TLS_SERVERNAME: ${RABBITMQ_TLS_SERVERNAME:-rabbitmq}
+    secrets: &prayer-rabbitmq-secrets
+      - source: rabbitmq_prayer_password
+        target: rabbitmq_password
+      - source: rabbitmq_tls_ca
+        target: rabbitmq_tls_ca
+      - source: rabbitmq_prayer_tls_cert
+        target: rabbitmq_tls_cert
+      - source: rabbitmq_prayer_tls_key
+        target: rabbitmq_tls_key
+
+  prayer-worker:
+    environment:
+      <<: *prayer-production-environment
+      EVENT_CONSUMER_ENABLED: 'true'
+      RUN_WORKERS: 'true'
+    secrets: *prayer-rabbitmq-secrets
+
+  prayer-db:
+    environment:
+      POSTGRES_PASSWORD: ${PRAYER_POSTGRES_PASSWORD:?set PRAYER_POSTGRES_PASSWORD}
+
+  prayer-minio:
+    environment:
+      MINIO_ROOT_USER: ${PRAYER_MINIO_ROOT_USER:?set PRAYER_MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${PRAYER_MINIO_ROOT_PASSWORD:?set PRAYER_MINIO_ROOT_PASSWORD}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${STORAGE_CORS_ORIGINS:?set STORAGE_CORS_ORIGINS}
+
+  prayer-minio-init:
+    environment:
+      PRAYER_MINIO_ROOT_USER: ${PRAYER_MINIO_ROOT_USER:?set PRAYER_MINIO_ROOT_USER}
+      PRAYER_MINIO_ROOT_PASSWORD: ${PRAYER_MINIO_ROOT_PASSWORD:?set PRAYER_MINIO_ROOT_PASSWORD}
+      PRAYER_S3_ACCESS_KEY: ${PRAYER_S3_ACCESS_KEY:?set PRAYER_S3_ACCESS_KEY}
+      PRAYER_S3_SECRET_KEY: ${PRAYER_S3_SECRET_KEY:?set PRAYER_S3_SECRET_KEY}
+
+secrets:
+  rabbitmq_prayer_password:
+    file: ${RABBITMQ_PRAYER_PASSWORD_FILE:?set RABBITMQ_PRAYER_PASSWORD_FILE}
+  rabbitmq_tls_ca:
+    file: ${RABBITMQ_TLS_CA_FILE:?set RABBITMQ_TLS_CA_FILE}
+  rabbitmq_prayer_tls_cert:
+    file: ${RABBITMQ_PRAYER_TLS_CERT_FILE:?set RABBITMQ_PRAYER_TLS_CERT_FILE}
+  rabbitmq_prayer_tls_key:
+    file: ${RABBITMQ_PRAYER_TLS_KEY_FILE:?set RABBITMQ_PRAYER_TLS_KEY_FILE}

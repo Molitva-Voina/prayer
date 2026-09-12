@@ -1,0 +1,43 @@
+const settings = require('../../config/settings');
+const { errors } = require('../../errors/app-error');
+const { requestJson } = require('../http-client');
+const { getServiceToken } = require('../identity-service-token');
+
+class ContentAdapter {
+  async prayerSnapshot(prayerTextId, prayerCategoryId) {
+    let data;
+    try {
+      data = await requestJson(settings.integrations.contentBaseUrl, `/api/v1/prayers/${prayerTextId}`, {
+        token: settings.auth.identityServicePrivateKey
+          ? getServiceToken(settings.integrations.contentAudience, [settings.integrations.contentScope])
+          : settings.integrations.contentToken,
+        timeoutMs: settings.integrations.timeoutMs,
+      });
+    } catch (error) {
+      if (error.dependencyStatus === 404)
+        throw errors.badRequest('PRAYER_TEXT_INVALID', 'Опубликованный текст молитвы не найден');
+      throw error;
+    }
+    if (!data?.name || !data.body)
+      throw errors.badRequest('PRAYER_TEXT_INVALID', 'Опубликованный текст молитвы не найден');
+    if (prayerCategoryId && String(data.category?.id) !== String(prayerCategoryId)) {
+      throw errors.badRequest('PRAYER_CATEGORY_INVALID', 'Категория не соответствует тексту');
+    }
+    return {
+      prayerTextId: BigInt(String(data.id)),
+      prayerCategoryId: data.category?.id ? BigInt(String(data.category.id)) : null,
+      prayerNameSnapshot: data.name,
+      prayerTextSnapshot: data.body,
+      prayerCategoryNameSnapshot: data.category?.name ?? null,
+    };
+  }
+  async template(code) {
+    return requestJson(settings.integrations.contentBaseUrl, `/api/v1/internal/email-templates/${code}`, {
+      token: settings.auth.identityServicePrivateKey
+        ? getServiceToken(settings.integrations.contentAudience, ['content.email-templates.read'])
+        : settings.integrations.contentToken,
+      timeoutMs: settings.integrations.timeoutMs,
+    });
+  }
+}
+module.exports = { ContentAdapter, content: new ContentAdapter() };

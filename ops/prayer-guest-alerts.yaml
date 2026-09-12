@@ -1,0 +1,43 @@
+groups:
+  - name: prayer-guest-access
+    rules:
+      - alert: PrayerGuestAdmissionErrors
+        expr: rate(prayer_guest_admissions_total{result="error"}[5m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sustained Prayer guest admission errors
+          description: Check Prayer database and dependency error counters.
+      - alert: PrayerGuestCleanupLag
+        expr: prayer_guest_cleanup_lag_seconds > 120
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Prayer guest cleanup is behind presence TTL
+          description: Check the scheduler worker and guest revoke outbox delivery.
+      - alert: PrayerGuestCapacityInvariantViolation
+        expr: prayer_guest_session_connections_max > prayer_guest_capacity_limit
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Prayer guest capacity invariant is violated
+          description: The aggregated per-session maximum is above the configured limit.
+      - alert: PrayerGuestCapacityRejectsGrowing
+        expr: rate(prayer_guest_capacity_rejections_total[10m]) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sustained Prayer guest capacity rejections
+          description: Guest 409 capacity conflicts have remained elevated for 15 minutes.
+      - alert: PrayerGuestStaleConnectionsAccumulating
+        expr: prayer_guest_connections_stale > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Prayer stale guest connections are not being cleaned
+          description: Check the scheduler worker and guest revoke outbox delivery.

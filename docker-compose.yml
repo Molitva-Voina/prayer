@@ -1,0 +1,222 @@
+name: molitva-prayer
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  labels:
+    logging.molitva.enabled: 'true'
+  logging:
+    driver: json-file
+    options:
+      max-size: '${DOCKER_LOG_MAX_SIZE:-10m}'
+      max-file: '${DOCKER_LOG_MAX_FILE:-5}'
+  networks:
+    - molitva
+
+services:
+  prayer-db:
+    <<: *service-defaults
+    image: postgres:17.5-alpine
+    environment:
+      POSTGRES_DB: prayer
+      POSTGRES_USER: prayer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+    ports:
+      - '127.0.0.1:${PRAYER_POSTGRES_HOST_PORT:-5435}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U prayer -d prayer']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - prayer-db-data:/var/lib/postgresql/data
+
+  prayer-minio:
+    <<: *service-defaults
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: ${PRAYER_MINIO_ROOT_USER:-prayer_minio_admin}
+      MINIO_ROOT_PASSWORD: ${PRAYER_MINIO_ROOT_PASSWORD:-change_me_minio_admin}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${STORAGE_CORS_ORIGINS:-http://localhost:3000}
+    ports:
+      - '127.0.0.1:${PRAYER_MINIO_HOST_PORT:-9006}:9000'
+    volumes:
+      - prayer-minio-data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  prayer-minio-init:
+    <<: *service-defaults
+    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    restart: 'no'
+    environment:
+      PRAYER_MINIO_ROOT_USER: ${PRAYER_MINIO_ROOT_USER:-prayer_minio_admin}
+      PRAYER_MINIO_ROOT_PASSWORD: ${PRAYER_MINIO_ROOT_PASSWORD:-change_me_minio_admin}
+      PRAYER_S3_ACCESS_KEY: ${PRAYER_S3_ACCESS_KEY:-prayer_app}
+      PRAYER_S3_SECRET_KEY: ${PRAYER_S3_SECRET_KEY:-change_me_prayer_app}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mc alias set prayer http://prayer-minio:9000 "$${PRAYER_MINIO_ROOT_USER}" "$${PRAYER_MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing prayer/prayer-assets
+        mc anonymous set none prayer/prayer-assets
+        mc admin user add prayer "$${PRAYER_S3_ACCESS_KEY}" "$${PRAYER_S3_SECRET_KEY}" || true
+        mc admin policy create prayer prayer-assets-rw /config/minio-prayer-policy.json || true
+        mc admin policy attach prayer prayer-assets-rw --user "$${PRAYER_S3_ACCESS_KEY}"
+        mc ilm rule add --expire-days 1 --prefix tmp/ prayer/prayer-assets || true
+    volumes:
+      - ./ops/minio-prayer-policy.json:/config/minio-prayer-policy.json:ro
+    depends_on:
+      prayer-minio:
+        condition: service_healthy
+
+  prayer-migrate:
+    <<: *service-defaults
+    build: .
+    image: molitva-prayer:local
+    command: ['node', 'scripts/run-migrations.js']
+    restart: 'no'
+    environment:
+      DATABASE_URL: postgresql://prayer:${POSTGRES_PASSWORD:-change_me}@prayer-db:5432/prayer?schema=prayer
+      LOG_DISCOVERY_GRACE_SECONDS: ${LOG_DISCOVERY_GRACE_SECONDS:-10}
+    depends_on:
+      prayer-db:
+        condition: service_healthy
+
+  prayer:
+    <<: *service-defaults
+    image: molitva-prayer:local
+    env_file:
+      - path: ${SERVICE_ENV_FILE:-.env}
+        required: false
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      API_PORT: 3003
+      DATABASE_URL: postgresql://prayer:${POSTGRES_PASSWORD:-change_me}@prayer-db:5432/prayer?schema=prayer
+      IDENTITY_BASE_URL: ${IDENTITY_BASE_URL:-http://identity:3000}
+      PRAYER_SERVICE_PRIVATE_KEY: '${PRAYER_SERVICE_PRIVATE_KEY:-}'
+      PRAYER_SERVICE_KEY_ID: '${PRAYER_SERVICE_KEY_ID:-}'
+      PRAYER_SERVICE_SUBJECT: ${PRAYER_SERVICE_SUBJECT:-prayer}
+      SERVICE_JWT_ISSUER: ${SERVICE_JWT_ISSUER:-molitva-services}
+      IDENTITY_SERVICE_AUDIENCE: ${IDENTITY_SERVICE_AUDIENCE:-identity-internal}
+      SERVICE_JWT_TTL_SECONDS: ${SERVICE_JWT_TTL_SECONDS:-120}
+      SERVICE_JWT_MAX_TTL_SECONDS: ${SERVICE_JWT_MAX_TTL_SECONDS:-300}
+      IDENTITY_SERVICE_TOKEN: '${IDENTITY_SERVICE_TOKEN:-}'
+      METRICS_BEARER_TOKEN: '${METRICS_BEARER_TOKEN:-}'
+      CONTENT_BASE_URL: ${CONTENT_BASE_URL:-http://content:3002}
+      CONTENT_SERVICE_TOKEN: '${CONTENT_SERVICE_TOKEN:-}'
+      CONTENT_SERVICE_AUDIENCE: ${CONTENT_SERVICE_AUDIENCE:-content-internal}
+      MEDIA_BASE_URL: ${MEDIA_BASE_URL:-http://media:3004}
+      MEDIA_API_PASSWORD: '${MEDIA_API_PASSWORD:-}'
+      MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:-http://localhost:3004}
+      MEDIA_CREDENTIAL_SECRET: '${MEDIA_CREDENTIAL_SECRET:-}'
+      MEDIA_CALLBACK_SECRET: '${MEDIA_CALLBACK_SECRET:-}'
+      TRANSCRIPTION_CALLBACK_SECRET: '${TRANSCRIPTION_CALLBACK_SECRET:-}'
+      NOTIFICATIONS_BASE_URL: ${NOTIFICATIONS_BASE_URL:-http://notifications:3005}
+      NOTIFICATIONS_SERVICE_TOKEN: '${NOTIFICATIONS_SERVICE_TOKEN:-}'
+      NOTIFICATIONS_SERVICE_AUDIENCE: ${NOTIFICATIONS_SERVICE_AUDIENCE:-notifications-internal}
+      NOTIFICATIONS_SERVICE_SCOPE: ${NOTIFICATIONS_SERVICE_SCOPE:-notifications:deliver}
+      CONTENT_SERVICE_SCOPE: ${CONTENT_SERVICE_SCOPE:-content:read}
+      STORAGE_MODE: s3
+      PRAYER_S3_INTERNAL_ENDPOINT: http://prayer-minio:9000
+      PRAYER_S3_PUBLIC_ENDPOINT: ${PRAYER_S3_PUBLIC_ENDPOINT:-http://localhost:9006}
+      PRAYER_S3_BUCKET: prayer-assets
+      PRAYER_S3_REGION: ${PRAYER_S3_REGION:-us-east-1}
+      PRAYER_S3_ACCESS_KEY: ${PRAYER_S3_ACCESS_KEY:-prayer_app}
+      PRAYER_S3_SECRET_KEY: ${PRAYER_S3_SECRET_KEY:-change_me_prayer_app}
+      RABBITMQ_URL: '${PRAYER_RABBITMQ_URL:-}'
+      PRAYER_EVENT_QUEUE: ${PRAYER_EVENT_QUEUE:-prayer.identity-events}
+      EVENT_CONSUMER_ENABLED: 'false'
+      PRAYER_PUBLIC_BASE_URL: ${PRAYER_PUBLIC_BASE_URL:-http://localhost:3003}
+      TRANSCRIPTION_CALLBACK_LIMIT: ${TRANSCRIPTION_CALLBACK_LIMIT:-2mb}
+      RUN_WORKERS: 'false'
+    ports:
+      - '127.0.0.1:${PRAYER_HOST_PORT:-3003}:3003'
+    depends_on:
+      prayer-migrate:
+        condition: service_completed_successfully
+      prayer-minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3003/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  prayer-worker:
+    <<: *service-defaults
+    image: molitva-prayer:local
+    command: ['node', 'worker.js']
+    env_file:
+      - path: ${SERVICE_ENV_FILE:-.env}
+        required: false
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://prayer:${POSTGRES_PASSWORD:-change_me}@prayer-db:5432/prayer?schema=prayer
+      IDENTITY_BASE_URL: ${IDENTITY_BASE_URL:-http://identity:3000}
+      PRAYER_SERVICE_PRIVATE_KEY: '${PRAYER_SERVICE_PRIVATE_KEY:-}'
+      PRAYER_SERVICE_KEY_ID: '${PRAYER_SERVICE_KEY_ID:-}'
+      PRAYER_SERVICE_SUBJECT: ${PRAYER_SERVICE_SUBJECT:-prayer}
+      SERVICE_JWT_ISSUER: ${SERVICE_JWT_ISSUER:-molitva-services}
+      IDENTITY_SERVICE_AUDIENCE: ${IDENTITY_SERVICE_AUDIENCE:-identity-internal}
+      SERVICE_JWT_TTL_SECONDS: ${SERVICE_JWT_TTL_SECONDS:-120}
+      SERVICE_JWT_MAX_TTL_SECONDS: ${SERVICE_JWT_MAX_TTL_SECONDS:-300}
+      IDENTITY_SERVICE_TOKEN: '${IDENTITY_SERVICE_TOKEN:-}'
+      METRICS_BEARER_TOKEN: '${METRICS_BEARER_TOKEN:-}'
+      CONTENT_BASE_URL: ${CONTENT_BASE_URL:-http://content:3002}
+      CONTENT_SERVICE_TOKEN: '${CONTENT_SERVICE_TOKEN:-}'
+      CONTENT_SERVICE_AUDIENCE: ${CONTENT_SERVICE_AUDIENCE:-content-internal}
+      MEDIA_BASE_URL: ${MEDIA_BASE_URL:-http://media:3004}
+      MEDIA_API_PASSWORD: '${MEDIA_API_PASSWORD:-}'
+      MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:-http://localhost:3004}
+      MEDIA_CREDENTIAL_SECRET: '${MEDIA_CREDENTIAL_SECRET:-}'
+      MEDIA_CALLBACK_SECRET: '${MEDIA_CALLBACK_SECRET:-}'
+      TRANSCRIPTION_CALLBACK_SECRET: '${TRANSCRIPTION_CALLBACK_SECRET:-}'
+      NOTIFICATIONS_BASE_URL: ${NOTIFICATIONS_BASE_URL:-http://notifications:3005}
+      NOTIFICATIONS_SERVICE_TOKEN: '${NOTIFICATIONS_SERVICE_TOKEN:-}'
+      NOTIFICATIONS_SERVICE_AUDIENCE: ${NOTIFICATIONS_SERVICE_AUDIENCE:-notifications-internal}
+      NOTIFICATIONS_SERVICE_SCOPE: ${NOTIFICATIONS_SERVICE_SCOPE:-notifications:deliver}
+      CONTENT_SERVICE_SCOPE: ${CONTENT_SERVICE_SCOPE:-content:read}
+      STORAGE_MODE: s3
+      PRAYER_S3_INTERNAL_ENDPOINT: http://prayer-minio:9000
+      PRAYER_S3_PUBLIC_ENDPOINT: ${PRAYER_S3_PUBLIC_ENDPOINT:-http://localhost:9006}
+      PRAYER_S3_BUCKET: prayer-assets
+      PRAYER_S3_REGION: ${PRAYER_S3_REGION:-us-east-1}
+      PRAYER_S3_ACCESS_KEY: ${PRAYER_S3_ACCESS_KEY:-prayer_app}
+      PRAYER_S3_SECRET_KEY: ${PRAYER_S3_SECRET_KEY:-change_me_prayer_app}
+      RABBITMQ_URL: '${PRAYER_RABBITMQ_URL:-}'
+      PRAYER_EVENT_QUEUE: ${PRAYER_EVENT_QUEUE:-prayer.identity-events}
+      EVENT_CONSUMER_ENABLED: ${EVENT_CONSUMER_ENABLED:-true}
+      LEGACY_IDENTITY_EVENTS_ENABLED: ${LEGACY_IDENTITY_EVENTS_ENABLED:-false}
+      WORKER_HEALTH_MAX_AGE_SECONDS: ${WORKER_HEALTH_MAX_AGE_SECONDS:-30}
+    depends_on:
+      prayer-migrate:
+        condition: service_completed_successfully
+      prayer-minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD', 'node', 'scripts/check-worker-health.js']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+volumes:
+  prayer-db-data:
+  prayer-minio-data:
+
+networks:
+  molitva:
+    external: true
+    name: '${MOLITVA_NETWORK_NAME:-molitva-backend}'

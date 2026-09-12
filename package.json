@@ -1,0 +1,49 @@
+{
+  "name": "prayer",
+  "version": "2.0.0",
+  "description": "Molitva prayer service",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "worker": "node worker.js",
+    "format": "prettier --write \"*.js\" \"*.json\" \"*.yaml\" \"*.md\" \"src/**/*.js\" \"tests/**/*.js\" \"scripts/**/*.js\" \"ops/**/*.{md,yaml}\"",
+    "format:check": "prettier --check \"*.js\" \"*.json\" \"*.yaml\" \"*.md\" \"src/**/*.js\" \"tests/**/*.js\" \"scripts/**/*.js\" \"ops/**/*.{md,yaml}\"",
+    "lint": "eslint .",
+    "test": "node --test --test-concurrency=1 tests/*.test.js tests/contracts/*.test.js",
+    "test:integration": "node scripts/run-integration-tests.js",
+    "test:postgres": "pnpm test:integration",
+    "verify": "pnpm format:check && pnpm lint && pnpm db:validate && pnpm db:generate && pnpm test && pnpm test:integration",
+    "db:validate": "prisma validate",
+    "db:format": "prisma format",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:create": "prisma migrate dev --create-only",
+    "db:migrate:deploy": "node scripts/run-migrations.js",
+    "db:migrate:deploy:raw": "prisma migrate deploy",
+    "db:migrate:status": "prisma migrate status",
+    "db:studio": "prisma studio"
+  },
+  "private": true,
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1127.0",
+    "@aws-sdk/s3-request-presigner": "3.1127.0",
+    "@prisma/client": "6.19.3",
+    "amqplib": "2.0.1",
+    "cors": "^2.8.6",
+    "express": "5.2.1",
+    "pino": "10.3.1",
+    "pino-http": "11.0.0",
+    "sharp": "^0.35.4"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14",
+    "eslint": "9.35.0",
+    "prettier": "3.6.2",
+    "prisma": "6.19.3"
+  },
+  "engines": {
+    "node": "22.14.0"
+  },
+  "packageManager": "pnpm@10.15.1"
+}

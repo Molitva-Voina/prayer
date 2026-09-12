@@ -1,0 +1,18 @@
+/// Заявки на слово; уникальность только pending задаётся SQL-миграцией.
+/// SQL-only partial index: idx_prayer_speaker_queue: (status = 'pending'::prayer.request_status)
+/// SQL-only partial index: uq_prayer_pending_speaker: (status = 'pending'::prayer.request_status)
+model SpeakerRequest {
+  id               BigInt               @id(map: "speaker_requests_pkey") @default(autoincrement()) @db.BigInt
+  sessionId        BigInt               @map("session_id") @db.BigInt
+  userId           BigInt               @map("user_id") @db.BigInt
+  status           SpeakerRequestStatus @default(PENDING)
+  requestedAt      DateTime             @default(now()) @map("requested_at") @db.Timestamptz(6)
+  reviewedAt       DateTime?            @map("reviewed_at") @db.Timestamptz(6)
+  reviewedByUserId BigInt?              @map("reviewed_by_user_id") @db.BigInt
+  reason           String?              @db.Text
+
+  member SessionMember @relation("SpeakerRequestMember", fields: [sessionId, userId], references: [sessionId, userId], onDelete: Restrict, onUpdate: NoAction, map: "speaker_requests_session_id_user_id_fkey")
+
+  @@map("speaker_requests")
+  @@schema("prayer")
+}

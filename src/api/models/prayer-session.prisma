@@ -1,0 +1,58 @@
+/// Молитвенные сессии. Автор и ссылки на каталог — внешние scalar IDs без межсервисных FK.
+/// SQL-only partial index: idx_prayer_sessions_catalog: (prayer_text_id IS NOT NULL)
+/// SQL-only partial index: idx_prayer_sessions_discovery: ((deleted_at IS NULL) AND (visibility = ANY (ARRAY['public'::prayer.session_visibility, 'private'::prayer.session_visibility])))
+/// SQL-only partial index: idx_prayer_sessions_sos: ((urgency = 'sos'::prayer.session_urgency) AND (deleted_at IS NULL))
+model PrayerSession {
+  id                         BigInt            @id(map: "prayer_sessions_pkey") @default(autoincrement()) @db.BigInt
+  eventSubjectId             String            @unique(map: "prayer_sessions_event_subject_id_key") @default(dbgenerated("gen_random_uuid()")) @map("event_subject_id") @db.Uuid
+  createdByUserId            BigInt            @map("created_by_user_id") @db.BigInt
+  clientRequestKey           String            @default(dbgenerated("gen_random_uuid()")) @map("client_request_key") @db.Uuid
+  visibility                 SessionVisibility @default(PUBLIC)
+  format                     SessionFormat     @default(REGULAR)
+  urgency                    SessionUrgency    @default(NORMAL)
+  status                     SessionStatus     @default(DRAFT)
+  name                       String            @db.VarChar(150)
+  description                String            @default("") @db.Text
+  coverAssetId               BigInt?           @map("cover_asset_id") @db.BigInt
+  prayerSource               PrayerSource      @default(CATALOG) @map("prayer_source")
+  prayerTextId               BigInt?           @map("prayer_text_id") @db.BigInt
+  prayerCategoryId           BigInt?           @map("prayer_category_id") @db.BigInt
+  prayerNameSnapshot         String?           @map("prayer_name_snapshot") @db.VarChar(200)
+  prayerTextSnapshot         String?           @map("prayer_text_snapshot") @db.Text
+  prayerCategoryNameSnapshot String?           @map("prayer_category_name_snapshot") @db.VarChar(150)
+  contentRevision            Int               @default(1) @map("content_revision") @db.Integer
+  approvalRequired           Boolean           @default(true) @map("approval_required") @db.Boolean
+  recordingRequested         Boolean           @default(false) @map("recording_requested") @db.Boolean
+  transcriptionRequested     Boolean           @default(false) @map("transcription_requested") @db.Boolean
+  plannedAt                  DateTime?         @map("planned_at") @db.Timestamptz(6)
+  plannedEndAt               DateTime?         @map("planned_end_at") @db.Timestamptz(6)
+  startedAt                  DateTime?         @map("started_at") @db.Timestamptz(6)
+  endedAt                    DateTime?         @map("ended_at") @db.Timestamptz(6)
+  cancelledAt                DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  cancellationReason         String?           @map("cancellation_reason") @db.Text
+  deletedAt                  DateTime?         @map("deleted_at") @db.Timestamptz(6)
+  deletedByUserId            BigInt?           @map("deleted_by_user_id") @db.BigInt
+  deletionReason             String?           @map("deletion_reason") @db.Text
+  createdAt                  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  mediaJobs         MediaJob[]          @relation("MediaJobSession")
+  moderationEvents  ModerationEvent[]   @relation("ModerationEventSession")
+  outboxEvents      OutboxEvent[]       @relation("OutboxEventSession")
+  coverAsset        Asset?              @relation("PrayerSessionCoverAsset", fields: [coverAssetId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "prayer_sessions_cover_asset_id_fkey")
+  reports           Report[]            @relation("ReportSession")
+  revisionApprovals SessionApproval[]   @relation("SessionApprovalRevisionSession")
+  approval          SessionApproval?    @relation("SessionApprovalSession")
+  integration       SessionIntegration? @relation("SessionIntegrationSession")
+  invitations       SessionInvitation[] @relation("SessionInvitationSession")
+  likes             SessionLike[]       @relation("SessionLikeSession")
+  members           SessionMember[]     @relation("SessionMemberSession")
+  guestAdmissions   GuestAdmission[]    @relation("GuestAdmissionSession")
+  guestConnections  GuestConnection[]   @relation("GuestConnectionSession")
+
+  @@unique([createdByUserId, clientRequestKey], map: "prayer_sessions_created_by_user_id_client_request_key_key")
+  @@unique([id, contentRevision], map: "prayer_sessions_id_content_revision_key")
+  @@index([createdByUserId, createdAt(sort: Desc)], map: "idx_prayer_sessions_owner")
+  @@map("prayer_sessions")
+  @@schema("prayer")
+}
