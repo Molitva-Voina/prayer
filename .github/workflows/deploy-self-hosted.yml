@@ -45,8 +45,18 @@ jobs:
           flock -w 1800 9
           docker network inspect molitva-backend >/dev/null 2>&1 || docker network create molitva-backend
           compose=(docker compose --env-file "$env_file" --project-directory "$release_dir" -f "$release_dir/docker-compose.yml" -f "$release_dir/docker-compose.production.yml")
+          report_failure() {
+            local status=$?
+            if (( status != 0 )); then
+              "${compose[@]}" ps --all || true
+              "${compose[@]}" logs --no-color --tail=240 prayer-migrate prayer prayer-worker || true
+            fi
+            return "$status"
+          }
+          trap report_failure EXIT
           "${compose[@]}" config --quiet
           "${compose[@]}" up -d --build --remove-orphans --wait --wait-timeout 300
           "${compose[@]}" ps
+          trap - EXIT
           ln -sfn "$release_dir" "$current"
           printf '%s\n' "$GITHUB_SHA" > "$deploy_root/state/$service.sha"
