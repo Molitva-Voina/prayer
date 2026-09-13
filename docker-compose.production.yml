@@ -38,6 +38,10 @@ services:
       RUN_WORKERS: 'true'
     secrets: *prayer-rabbitmq-secrets
 
+  prayer-migrate:
+    environment:
+      DATABASE_URL: postgresql://prayer:${PRAYER_POSTGRES_PASSWORD:?set PRAYER_POSTGRES_PASSWORD}@prayer-db:5432/prayer?schema=prayer
+
   prayer-db:
     ports: !reset []
     environment:

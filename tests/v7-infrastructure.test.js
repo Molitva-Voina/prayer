@@ -24,6 +24,18 @@ test('v7 Compose owns a private MinIO bucket and does not publish the console', 
   );
 });
 
+test('production migration and database use the same Prayer password', () => {
+  const compose = read('docker-compose.production.yml');
+  assert.match(
+    compose,
+    /prayer-migrate:\s+[\s\S]*DATABASE_URL: postgresql:\/\/prayer:\$\{PRAYER_POSTGRES_PASSWORD:/,
+  );
+  assert.match(
+    compose,
+    /prayer-db:\s+[\s\S]*POSTGRES_PASSWORD: \$\{PRAYER_POSTGRES_PASSWORD:/,
+  );
+});
+
 test('presigned upload uses the public endpoint while object operations retain the internal endpoint', async () => {
   const settings = require('../src/config/settings');
   settings.runtime.storageMode = 's3';
