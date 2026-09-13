@@ -4,6 +4,7 @@ services:
     environment: &prayer-production-environment
       NODE_ENV: production
       DOCKER: ${DOCKER:?DOCKER must be true or false}
+      CORS_ORIGINS: ${CORS_ORIGINS:?set CORS_ORIGINS}
       DATABASE_URL: postgresql://prayer:${PRAYER_POSTGRES_PASSWORD:?set PRAYER_POSTGRES_PASSWORD}@prayer-db:5432/prayer?schema=prayer
       IDENTITY_BASE_URL: ${IDENTITY_BASE_URL:?set IDENTITY_BASE_URL}
       CONTENT_BASE_URL: ${CONTENT_BASE_URL:?set CONTENT_BASE_URL}
