@@ -11,6 +11,9 @@ function optionalAuth(adapter = identity) {
     try {
       const token = bearer(req);
       req.auth = token ? await adapter.verifyAccessToken(token, req) : null;
+      if (req.auth && token) {
+        Object.defineProperty(req.auth, 'accessToken', { value: token, enumerable: false });
+      }
       next();
     } catch (error) {
       if (bearer(req) && error?.statusCode === 401)
@@ -24,6 +27,7 @@ function requireAuth(req, _res, next) {
   return next();
 }
 function requirePermission(permission) {
-  return (req, _res, next) => (req.auth?.permissions?.has(permission) ? next() : next(errors.forbidden()));
+  return (req, _res, next) =>
+    req.auth?.permissions?.has('*') || req.auth?.permissions?.has(permission) ? next() : next(errors.forbidden());
 }
 module.exports = { optionalAuth, requireAuth, requirePermission };

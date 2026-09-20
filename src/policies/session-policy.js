@@ -1,6 +1,6 @@
 const { errors } = require('../errors/app-error');
 
-const p = (auth, permission) => Boolean(auth?.permissions?.has(permission));
+const p = (auth, permission) => Boolean(auth?.permissions?.has('*') || auth?.permissions?.has(permission));
 const isHost = (session, auth) => Boolean(auth && String(session.createdByUserId) === auth.userId);
 const memberOf = (session, auth) => session.members?.find((row) => String(row.userId) === auth?.userId);
 const isGlobalModerator = (auth) => p(auth, 'prayer.moderation.manage');
@@ -37,6 +37,7 @@ function assertRead(session, auth) {
   }
 }
 function assertHost(session, auth) {
+  if (session.communityId && !isHost(session, auth)) throw errors.forbidden();
   if (!isHost(session, auth) && !canManageSessions(auth)) throw errors.forbidden();
 }
 function moderationLevel(session, auth) {

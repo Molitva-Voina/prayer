@@ -15,8 +15,19 @@ JOIN нет. Записи комнат и playback принадлежат Media 
 В production нужен `AUTH_MODE=remote`. Режим `trusted_headers` разрешён только для локальных тестов. Миграции при старте приложения не выполняются.
 
 Base URL зависимостей задаются через `IDENTITY_BASE_URL`, `CONTENT_BASE_URL`, `MEDIA_BASE_URL` и
-`NOTIFICATIONS_BASE_URL`. Имена без `_BASE_` временно поддерживаются как deprecated aliases; конфликт значений
+`NOTIFICATIONS_BASE_URL`, а для проверки владельца сообщества — через `COMMUNITY_BASE_URL`. Имена без `_BASE_` временно поддерживаются как deprecated aliases; конфликт значений
 останавливает startup без вывода самих URL.
+
+## Первый запуск: расписание храмовых сообществ
+
+Каждая новая молитвенная сессия первого релиза содержит обязательный строковый `communityId`. Перед созданием Prayer
+передаёт пользовательский Bearer token в Community, проверяет признак `isChurchCommunity` через карточку группы и
+активную роль `OWNER` через `/v1/groups/:groupId/membership`. Сессии можно фильтровать по `communityId`, поэтому страница сообщества получает разовое расписание
+из `SCHEDULED` и текущую молитву из `LIVE`. Повторяющиеся правила пока не поддерживаются: одна запись — одно событие.
+
+`PRAYER_COMMUNITY_ONLY_MODE=true` обязателен в production. Для локальной совместимости со старыми сценариями его
+можно временно оставить `false`. Для привязанных к сообществу сессий глобальное `prayer.sessions.manage` не заменяет
+проверку владельца в пользовательских маршрутах.
 
 Для исходящих вызовов Identity, Content и Notifications Prayer выпускает короткоживущие endpoint-scoped RS256
 service JWT. Настройте

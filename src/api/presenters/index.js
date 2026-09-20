@@ -3,6 +3,7 @@ const { toJsonSafe } = require('../../utils/json');
 const lower = (value) => (typeof value === 'string' ? value.toLowerCase() : value);
 const base = (session) => ({
   id: String(session.id),
+  communityId: session.communityId ? String(session.communityId) : null,
   name: session.name,
   visibility: lower(session.visibility),
   format: lower(session.format),
@@ -69,6 +70,7 @@ function sessionDetail(session, auth) {
 function publicSessionCard(session) {
   return {
     id: String(session.id),
+    communityId: session.communityId ? String(session.communityId) : null,
     name: session.name,
     description: session.description,
     visibility: 'public',

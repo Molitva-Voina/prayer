@@ -28,6 +28,7 @@ paths:
         - { name: format, in: query, schema: { $ref: '#/components/schemas/Format' } }
         - { name: urgency, in: query, schema: { $ref: '#/components/schemas/Urgency' } }
         - { name: categoryId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } }
+        - { name: communityId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } }
         - { name: q, in: query, schema: { type: string, maxLength: 150 } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
@@ -1479,9 +1480,10 @@ components:
     CreateSession:
       type: object
       additionalProperties: false
-      required: [clientRequestKey, name]
+      required: [clientRequestKey, communityId, name]
       properties:
         clientRequestKey: { type: string, format: uuid }
+        communityId: { $ref: '#/components/schemas/BigIntId' }
         name: { type: string, minLength: 1, maxLength: 150 }
         description: { type: string, maxLength: 10000 }
         visibility: { $ref: '#/components/schemas/Visibility' }

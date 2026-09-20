@@ -97,6 +97,7 @@ module.exports = {
   },
   integrations: {
     timeoutMs: int(process.env.EXTERNAL_TIMEOUT_MS, 5000, 100),
+    communityBaseUrl: resolveAlias('COMMUNITY_BASE_URL', 'COMMUNITY_URL'),
     contentBaseUrl: resolveAlias('CONTENT_BASE_URL', 'CONTENT_URL'),
     contentToken: process.env.CONTENT_SERVICE_TOKEN ?? '',
     contentAudience: process.env.CONTENT_SERVICE_AUDIENCE ?? 'content-internal',
@@ -113,6 +114,9 @@ module.exports = {
     guestChallengeUrl: process.env.GUEST_CHALLENGE_URL ?? '',
     guestChallengePath: process.env.GUEST_CHALLENGE_PATH ?? '/internal/v1/challenges/verify',
     guestChallengeToken: process.env.GUEST_CHALLENGE_SERVICE_TOKEN ?? '',
+  },
+  mvp: {
+    communityOnlyMode: bool(process.env.PRAYER_COMMUNITY_ONLY_MODE, process.env.NODE_ENV === 'production'),
   },
   callbacks: {
     mediaSecret: process.env.MEDIA_CALLBACK_SECRET ?? '',

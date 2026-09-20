@@ -71,6 +71,7 @@ function validateConfiguration() {
       ['PRAYER_SERVICE_KEY_ID', settings.auth.identityServiceKeyId],
       ['METRICS_BEARER_TOKEN', settings.metrics.bearerToken],
       ['CONTENT_BASE_URL', settings.integrations.contentBaseUrl],
+      ['COMMUNITY_BASE_URL', settings.integrations.communityBaseUrl],
       ['MEDIA_BASE_URL', settings.integrations.mediaBaseUrl],
       ['MEDIA_API_PASSWORD', settings.integrations.mediaApiPassword],
       ['MEDIA_CREDENTIAL_SECRET', settings.integrations.mediaCredentialSecret],
@@ -110,6 +111,9 @@ function validateConfiguration() {
     if (settings.runtime.legacyDirectAssetUploadEnabled) {
       throw new Error('LEGACY_DIRECT_ASSET_UPLOAD_ENABLED must be false in production');
     }
+    if (!settings.mvp.communityOnlyMode) {
+      throw new Error('PRAYER_COMMUNITY_ONLY_MODE must be true in production');
+    }
     if (!settings.runtime.tlsRejectUnauthorized) {
       throw new Error('PRAYER_TLS_REJECT_UNAUTHORIZED must not be disabled in production');
     }
@@ -128,6 +132,7 @@ function validateConfiguration() {
     }
     deploymentUrl('IDENTITY_BASE_URL', settings.auth.identityBaseUrl);
     deploymentUrl('CONTENT_BASE_URL', settings.integrations.contentBaseUrl);
+    deploymentUrl('COMMUNITY_BASE_URL', settings.integrations.communityBaseUrl);
     deploymentUrl('MEDIA_BASE_URL', settings.integrations.mediaBaseUrl, { publicUrl: true });
     if (settings.integrations.mediaPublicBaseUrl) {
       deploymentUrl('MEDIA_PUBLIC_BASE_URL', settings.integrations.mediaPublicBaseUrl, { publicUrl: true });

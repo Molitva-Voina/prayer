@@ -29,6 +29,12 @@ test('former admitted member may read history while invited and banned members m
   assert.equal(policy.mayRead(session('PUBLIC', [{ userId: 2n, status: 'BANNED' }]), auth(2)), false);
 });
 
+test('wildcard permission grants global Prayer permissions', () => {
+  const administrator = auth(9, ['*']);
+  assert.equal(policy.hasPermission(administrator, 'prayer.sessions.manage'), true);
+  assert.equal(policy.mayRead(session('PRIVATE'), administrator), true);
+});
+
 test('local moderator cannot target another moderator and nobody can target host', () => {
   const current = session('PUBLIC', [{ userId: 2n, status: 'ACTIVE', role: 'MODERATOR' }]);
   assert.throws(() => policy.assertCanModerateTarget(current, auth(2), { userId: 3n, role: 'MODERATOR' }));

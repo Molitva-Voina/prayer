@@ -24,6 +24,7 @@ const { randomToken, sha256 } = require('../utils/crypto');
 const presenters = require('../api/presenters');
 const policy = require('../policies/session-policy');
 const { content } = require('../integrations/content');
+const { community } = require('../integrations/community');
 const { identity } = require('../integrations/identity');
 const { media } = require('../integrations/media');
 const { enqueue, realtime, enqueueDomainEvent, enqueueStorageDeletion } = require('./outbox');
@@ -73,8 +74,15 @@ function explicitApprovalRequired(auth, assignedToUserId, format) {
   return !(
     auth.verified &&
     ['clergy', 'church'].includes(auth.accountType) &&
-    auth.permissions.has('prayer.requests.review')
+    policy.hasPermission(auth, 'prayer.requests.review')
   );
+}
+
+function assertSessionCreator(auth) {
+  const mayManageSessions = policy.hasPermission(auth, 'prayer.sessions.manage');
+  if (!['clergy', 'church'].includes(auth?.accountType) && !mayManageSessions) {
+    throw errors.forbidden('SESSION_CREATOR_REQUIRED', 'Создавать трансляции могут только священнослужители и храмы');
+  }
 }
 async function notifyAffected(tx, session, reason) {
   const [members, likes] = await Promise.all([
@@ -125,7 +133,7 @@ async function prayerData(body, auth, existing = null) {
   if (source === PrayerSource.CUSTOM) {
     if (body.prayerTextId !== undefined || body.prayerCategoryId !== undefined)
       throw errors.badRequest('VALIDATION_FAILED', 'Каталожные ID несовместимы с custom');
-    if (!auth.permissions.has('prayer.custom_text.use')) throw errors.forbidden();
+    if (!policy.hasPermission(auth, 'prayer.custom_text.use')) throw errors.forbidden();
     const customName = body.customPrayerName ?? existing?.prayerNameSnapshot;
     const customText = body.customPrayerText ?? existing?.prayerTextSnapshot;
     return {
@@ -167,10 +175,12 @@ function normalizeSessionBody(body, { patch = false } = {}) {
     'transcriptionRequested',
     'assignedToUserId',
     'coverAssetId',
+    ...(patch ? [] : ['communityId']),
     patch ? 'expectedRevision' : 'clientRequestKey',
   ];
   v.exact(body, allowed);
   const result = {};
+  if (!patch && body.communityId !== undefined) result.communityId = asId(body.communityId, 'communityId');
   if (!patch || body.name !== undefined) result.name = v.string(body.name, 'name', { min: 1, max: 150 });
   if (body.description !== undefined)
     result.description = v.string(body.description, 'description', { max: 10000, trim: false });
@@ -228,6 +238,7 @@ class PrayerService {
     if (query.format) where.format = enumMap(query.format, SessionFormat, 'format');
     if (query.urgency) where.urgency = enumMap(query.urgency, SessionUrgency, 'urgency');
     if (query.categoryId) where.prayerCategoryId = asId(query.categoryId, 'categoryId');
+    if (query.communityId) where.communityId = asId(query.communityId, 'communityId');
     if (query.from || query.to)
       where.plannedAt = {
         ...(query.from ? { gte: v.date(query.from, 'from') } : {}),
@@ -312,7 +323,12 @@ class PrayerService {
   }
 
   async createSession(body, auth, key) {
+    assertSessionCreator(auth);
     const parsed = normalizeSessionBody(body);
+    if (settings.mvp.communityOnlyMode && !parsed.communityId) {
+      throw errors.badRequest('COMMUNITY_REQUIRED', 'Для первого запуска молитва должна относиться к сообществу');
+    }
+    if (parsed.communityId) await community.assertOwner(parsed.communityId, auth);
     const clientRequestKey = v.uuid(body.clientRequestKey, 'clientRequestKey');
     if (key?.toLowerCase() !== clientRequestKey)
       throw errors.badRequest('VALIDATION_FAILED', 'Idempotency-Key и clientRequestKey должны совпадать');
@@ -1175,5 +1191,6 @@ module.exports = {
   lockSession,
   assertRevision,
   assertRequest,
+  assertSessionCreator,
   enumMap,
 };

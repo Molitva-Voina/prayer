@@ -5,6 +5,7 @@ const { recordDependencyError } = require('../middleware/metrics');
 function dependencyFor(baseUrl) {
   if (baseUrl === settings.auth.identityBaseUrl) return 'identity';
   if (baseUrl === settings.integrations.contentBaseUrl) return 'content';
+  if (baseUrl === settings.integrations.communityBaseUrl) return 'community';
   if (baseUrl === settings.integrations.mediaBaseUrl) return 'media';
   if (baseUrl === settings.integrations.notificationsBaseUrl) return 'notifications';
   if (baseUrl === settings.integrations.guestChallengeUrl) return 'guest_challenge';

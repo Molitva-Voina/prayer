@@ -6,6 +6,7 @@ model PrayerSession {
   id                         BigInt            @id(map: "prayer_sessions_pkey") @default(autoincrement()) @db.BigInt
   eventSubjectId             String            @unique(map: "prayer_sessions_event_subject_id_key") @default(dbgenerated("gen_random_uuid()")) @map("event_subject_id") @db.Uuid
   createdByUserId            BigInt            @map("created_by_user_id") @db.BigInt
+  communityId                BigInt?           @map("community_id") @db.BigInt
   clientRequestKey           String            @default(dbgenerated("gen_random_uuid()")) @map("client_request_key") @db.Uuid
   visibility                 SessionVisibility @default(PUBLIC)
   format                     SessionFormat     @default(REGULAR)
@@ -53,6 +54,7 @@ model PrayerSession {
   @@unique([createdByUserId, clientRequestKey], map: "prayer_sessions_created_by_user_id_client_request_key_key")
   @@unique([id, contentRevision], map: "prayer_sessions_id_content_revision_key")
   @@index([createdByUserId, createdAt(sort: Desc)], map: "idx_prayer_sessions_owner")
+  @@index([communityId, status, plannedAt], map: "idx_prayer_sessions_community_schedule")
   @@map("prayer_sessions")
   @@schema("prayer")
 }
