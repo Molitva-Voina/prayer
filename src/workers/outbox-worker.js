@@ -13,7 +13,83 @@ const { enqueue, realtime, enqueueDomainEvent } = require('../services/outbox');
 const { recordOperationalMetric } = require('../middleware/metrics');
 
 const now = () => new Date();
+
+async function activatePreparedRoom(tx, { sessionId, expectedRevision, room }) {
+  await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${sessionId} FOR UPDATE`;
+  const current = await tx.prayerSession.findUnique({
+    where: { id: sessionId },
+    include: { approval: true, integration: true },
+  });
+  if (!current) return { closeRoom: true };
+  if (current.status === 'LIVE' && current.integration?.status === 'READY') {
+    return {
+      closeRoom: Boolean(
+        room.externalId &&
+          current.integration.mediaRoomExternalId &&
+          room.externalId !== current.integration.mediaRoomExternalId,
+      ),
+    };
+  }
+  const startedAt = now();
+  const valid =
+    current.status === 'SCHEDULED' &&
+    (expectedRevision == null || current.contentRevision === expectedRevision) &&
+    ['APPROVED', 'WAIVED'].includes(current.approval?.status) &&
+    current.plannedAt <= startedAt &&
+    current.plannedEndAt > startedAt;
+  const provider = room.provider ?? current.integration?.provider ?? settings.integrations.mediaProvider;
+  await tx.sessionIntegration.update({
+    where: { sessionId },
+    data: {
+      mediaRoomExternalId: room.externalId ?? current.integration?.mediaRoomExternalId ?? null,
+      ...(room.credentialCiphertext === undefined ? {} : { mediaCredentials: room.credentialCiphertext }),
+      provider,
+      status: valid ? 'READY' : 'CLOSING',
+      lastError: null,
+    },
+  });
+  if (!valid) return { closeRoom: true };
+  const started = await tx.prayerSession.update({
+    where: { id: sessionId },
+    data: { status: 'LIVE', startedAt },
+  });
+  await realtime(tx, current, 'session.started');
+  await enqueueDomainEvent(
+    tx,
+    started,
+    'prayer.session.started.v1',
+    `event:session:${started.id}:revision:${started.contentRevision}:started`,
+    { startedAt },
+  );
+  if (current.recordingRequested) {
+    const job = await tx.mediaJob.upsert({
+      where: { idempotencyKey: `session:${current.id}:recording:1` },
+      create: {
+        sessionId: current.id,
+        kind: 'RECORDING',
+        provider,
+        idempotencyKey: `session:${current.id}:recording:1`,
+      },
+      update: {},
+    });
+    if (job.status === MediaJobStatus.QUEUED) {
+      await enqueue(tx, {
+        sessionId: current.id,
+        topic: 'prayer.media.record',
+        key: `media-job:${job.id}:record`,
+        payload: { sessionId: String(current.id), jobId: job.id },
+      });
+    }
+  }
+  return { closeRoom: false };
+}
+
 class OutboxWorker {
+  constructor(dependencies = {}) {
+    this.prisma = dependencies.prisma ?? prisma;
+    this.media = dependencies.media ?? media;
+  }
+
   async claim() {
     return prisma.$transaction(async (tx) => {
       const rows =
@@ -61,7 +137,7 @@ class OutboxWorker {
       return;
     }
     if (event.topic === 'prayer.media.prepare') {
-      const session = await prisma.prayerSession.findUnique({
+      const session = await this.prisma.prayerSession.findUnique({
         where: { id: event.sessionId },
         include: { approval: true },
       });
@@ -74,36 +150,19 @@ class OutboxWorker {
         session.plannedEndAt <= now()
       )
         return;
-      const result = await media.createRoom(
+      const result = await this.media.createRoom(
         event.sessionId,
         { plannedAt: session.plannedAt, plannedEndAt: session.plannedEndAt },
         event.deduplicationKey,
       );
-      let closeRoom = false;
-      await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${event.sessionId} FOR UPDATE`;
-        const current = await tx.prayerSession.findUnique({
-          where: { id: event.sessionId },
-          include: { approval: true },
-        });
-        const valid =
-          current.status === 'SCHEDULED' &&
-          current.contentRevision === p.contentRevision &&
-          ['APPROVED', 'WAIVED'].includes(current.approval.status) &&
-          current.plannedAt <= now() &&
-          current.plannedEndAt > now();
-        await tx.sessionIntegration.update({
-          where: { sessionId: event.sessionId },
-          data: {
-            mediaRoomExternalId: result.externalId ?? null,
-            mediaCredentials: result.credentialCiphertext,
-            provider: result.provider ?? settings.integrations.mediaProvider,
-            ...(valid ? {} : { status: 'CLOSING' }),
-          },
-        });
-        closeRoom = !valid;
-      });
-      if (closeRoom) await media.finishRoom(result.externalId);
+      const transition = await this.prisma.$transaction((tx) =>
+        activatePreparedRoom(tx, {
+          sessionId: event.sessionId,
+          expectedRevision: p.contentRevision,
+          room: result,
+        }),
+      );
+      if (transition.closeRoom) await this.media.finishRoom(result.externalId);
       return;
     }
     if (event.topic === 'prayer.media.close') {
@@ -150,69 +209,22 @@ class OutboxWorker {
       return;
     }
     if (event.topic === 'prayer.media.reconcile') {
-      const integration = await prisma.sessionIntegration.findUnique({ where: { sessionId: event.sessionId } });
+      const integration = await this.prisma.sessionIntegration.findUnique({ where: { sessionId: event.sessionId } });
       if (!integration?.mediaRoomExternalId) return;
-      const result = await media.getRoomState(integration.mediaRoomExternalId);
+      const result =
+        integration.status === 'CREATING' && integration.mediaCredentials
+          ? {
+              status: 'ready',
+              externalId: integration.mediaRoomExternalId,
+              provider: integration.provider,
+            }
+          : await this.media.getRoomState(integration.mediaRoomExternalId);
       const state = String(result.status ?? '').toLowerCase();
       if (state === 'ready') {
-        let close = false;
-        await prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${event.sessionId} FOR UPDATE`;
-          const session = await tx.prayerSession.findUnique({
-            where: { id: event.sessionId },
-            include: { approval: true, integration: true },
-          });
-          if (session.status === 'LIVE' && session.integration?.status === 'READY') return;
-          if (
-            session.status !== 'SCHEDULED' ||
-            !['APPROVED', 'WAIVED'].includes(session.approval.status) ||
-            session.plannedAt > now() ||
-            session.plannedEndAt <= now()
-          ) {
-            close = true;
-            return;
-          }
-          await tx.sessionIntegration.update({
-            where: { sessionId: event.sessionId },
-            data: {
-              status: 'READY',
-              mediaRoomExternalId: result.externalId ?? session.integration?.mediaRoomExternalId,
-            },
-          });
-          const started = await tx.prayerSession.update({
-            where: { id: event.sessionId },
-            data: { status: 'LIVE', startedAt: now() },
-          });
-          await realtime(tx, session, 'session.started');
-          await enqueueDomainEvent(
-            tx,
-            started,
-            'prayer.session.started.v1',
-            `event:session:${started.id}:revision:${started.contentRevision}:started`,
-            { startedAt: started.startedAt },
-          );
-          if (session.recordingRequested) {
-            const job = await tx.mediaJob.upsert({
-              where: { idempotencyKey: `session:${session.id}:recording:1` },
-              create: {
-                sessionId: session.id,
-                kind: 'RECORDING',
-                provider: integration.provider,
-                idempotencyKey: `session:${session.id}:recording:1`,
-              },
-              update: {},
-            });
-            if (job.status === MediaJobStatus.QUEUED) {
-              await enqueue(tx, {
-                sessionId: session.id,
-                topic: 'prayer.media.record',
-                key: `media-job:${job.id}:record`,
-                payload: { sessionId: String(session.id), jobId: job.id },
-              });
-            }
-          }
-        });
-        if (close) await media.finishRoom(integration.mediaRoomExternalId);
+        const transition = await this.prisma.$transaction((tx) =>
+          activatePreparedRoom(tx, { sessionId: event.sessionId, room: result }),
+        );
+        if (transition.closeRoom) await this.media.finishRoom(integration.mediaRoomExternalId);
       } else if (state === 'closed') {
         await prisma.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${event.sessionId} FOR UPDATE`;
