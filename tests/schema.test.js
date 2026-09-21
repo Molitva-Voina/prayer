@@ -3,8 +3,19 @@ const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 
-const source = () =>
-  readFile(path.join(__dirname, '../src/api/models/migrations/20260904000000_init_prayer/migration.sql'), 'utf8');
+const source = async () =>
+  (
+    await Promise.all([
+      readFile(path.join(__dirname, '../src/api/models/migrations/20260904000000_init_prayer/migration.sql'), 'utf8'),
+      readFile(
+        path.join(
+          __dirname,
+          '../src/api/models/migrations/20260921190000_allow_soft_delete_cover_detach/migration.sql',
+        ),
+        'utf8',
+      ),
+    ])
+  ).join('\n');
 (async () => {
   const db = new PGlite();
   let passed = 0;
@@ -69,6 +80,25 @@ const source = () =>
       assert.equal(row.count, 14);
     });
     const id = await create();
+    await test('soft deletion may detach a scheduled session cover', async () => {
+      const asset = await one(`INSERT INTO prayer.assets
+        (uploaded_by_user_id,storage_key,mime_type,byte_size)
+        VALUES (1,'covers/delete-regression.webp','image/webp',1024) RETURNING id`);
+      const deletedId = await create(`cover_asset_id=${asset.id}`);
+      await schedule(deletedId);
+      await db.exec(`UPDATE prayer.prayer_sessions
+        SET status='cancelled',cancelled_at=now(),cancellation_reason='moderation'
+        WHERE id=${deletedId}`);
+      await db.exec(`UPDATE prayer.prayer_sessions
+        SET deleted_at=now(),deleted_by_user_id=1,deletion_reason='moderation',cover_asset_id=NULL
+        WHERE id=${deletedId}`);
+      const deleted = await one(
+        `SELECT deleted_at,cover_asset_id,content_revision FROM prayer.prayer_sessions WHERE id=${deletedId}`,
+      );
+      assert.ok(deleted.deleted_at);
+      assert.equal(deleted.cover_asset_id, null);
+      assert.equal(deleted.content_revision, 2);
+    });
     await test('creator becomes host and current approval is initialized', async () => {
       const row = await one(
         `SELECT m.role,m.voice_role,a.status FROM prayer.session_members m JOIN prayer.session_approvals a USING(session_id) WHERE session_id=${id}`,
