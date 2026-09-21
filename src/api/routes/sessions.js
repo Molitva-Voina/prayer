@@ -1,6 +1,7 @@
 const express = require('express');
 const asyncHandler = require('../../utils/async-handler');
 const { prayerService: s } = require('../../services/prayer-service');
+const { moderationService } = require('../../services/moderation-service');
 const { assetService } = require('../../services/asset-service');
 const { send, paged, empty } = require('../controllers/respond');
 const { requireAuth } = require('../../middleware/auth');
@@ -200,6 +201,17 @@ router.get(
   '/:sessionId/members',
   requireAuth,
   asyncHandler(async (req, res) => paged(req, res, await s.listMembers(req.params.sessionId, req.query, req.auth))),
+);
+router.put(
+  '/:sessionId/members/:userId/voice-role',
+  requireAuth,
+  asyncHandler(async (req, res) =>
+    send(
+      req,
+      res,
+      await moderationService.changeMember(req.params.sessionId, req.params.userId, req.body, req.auth, 'voice'),
+    ),
+  ),
 );
 router.post(
   '/:sessionId/connections',

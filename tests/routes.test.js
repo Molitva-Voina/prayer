@@ -50,6 +50,12 @@ test('Express exposes health and protects authenticated routes', async () => {
     assert.equal(health.status, 200);
     const mine = await fetch(`${base}/api/v1/sessions/mine`);
     assert.equal(mine.status, 401);
+    const voiceRole = await fetch(`${base}/api/v1/sessions/8/members/2/voice-role`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voiceRole: 'speaker', reason: 'test' }),
+    });
+    assert.equal(voiceRole.status, 401);
     const guestAsBearer = await fetch(`${base}/api/v1/sessions/mine`, { headers: { 'X-Guest-Token': 'x'.repeat(43) } });
     assert.equal(guestAsBearer.status, 401);
     const invalidAuth = await fetch(`${base}/api/v1/sessions`, { headers: { Authorization: 'Bearer invalid' } });

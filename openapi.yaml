@@ -380,6 +380,40 @@ paths:
           ],
         responses: { '200': { $ref: '#/components/responses/Success' } },
       }
+  /sessions/{sessionId}/members/{userId}/voice-role:
+    put:
+      {
+        tags: [Participation, Moderation],
+        operationId: setLiveVoiceRole,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/UserId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        additionalProperties: false,
+                        required: [voiceRole, reason],
+                        properties:
+                          {
+                            voiceRole: { type: string, enum: [speaker, listener] },
+                            reason: { $ref: '#/components/schemas/Reason' },
+                          },
+                      },
+                  },
+              },
+          },
+        responses:
+          {
+            '200': { $ref: '#/components/responses/Success' },
+            '404': { $ref: '#/components/responses/Error' },
+            '409': { $ref: '#/components/responses/Error' },
+          },
+      }
   /sessions/{sessionId}/connections:
     post:
       {
