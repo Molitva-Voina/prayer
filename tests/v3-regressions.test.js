@@ -52,3 +52,12 @@ test('Compose, OpenAPI and environment separate Identity and monitoring credenti
   assert.match(specification, /\/metrics:[\s\S]*?security: \[\{ metricsAuth: \[\] \}\]/);
   assert.match(specification, /metricsAuth: \{ type: http, scheme: bearer/);
 });
+
+test('production deploy installs and verifies the Media API credential', () => {
+  const workflow = read('.github/workflows/deploy-self-hosted.yml');
+  assert.match(workflow, /MEDIA_API_PASSWORD: \$\{\{ secrets\.MEDIA_API_PASSWORD \}\}/);
+  assert.match(workflow, /sync_media_password "\$env_file"/);
+  assert.match(workflow, /sync_media_password "\$pending_env_file"/);
+  assert.match(workflow, /new URL\('\/getRoomList', process\.env\.MEDIA_BASE_URL\)/);
+  assert.match(workflow, /pass: process\.env\.MEDIA_API_PASSWORD/);
+});

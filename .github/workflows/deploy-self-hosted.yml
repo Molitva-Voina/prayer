@@ -21,15 +21,24 @@ jobs:
           persist-credentials: false
       - name: Build and start Prayer
         shell: bash
+        env:
+          MEDIA_API_PASSWORD: ${{ secrets.MEDIA_API_PASSWORD }}
         run: |
           set -Eeuo pipefail
           service=prayer
           deploy_root=/opt/molitva
           env_file="$deploy_root/config/.env.prod"
+          pending_env_file="$deploy_root/config/.env.prod.pending"
           release_dir="$deploy_root/releases/services/$service/$GITHUB_SHA"
           current="$deploy_root/repositories/$service"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ -f "$env_file" ]] || { echo "Missing $env_file" >&2; exit 1; }
+          [[ -n "$MEDIA_API_PASSWORD" ]] || { echo "Missing production secret MEDIA_API_PASSWORD" >&2; exit 1; }
+          [[ "$MEDIA_API_PASSWORD" != *$'\n'* && "$MEDIA_API_PASSWORD" != *$'\r'* ]] || {
+            echo "MEDIA_API_PASSWORD must be a single-line value" >&2
+            exit 1
+          }
+          echo "::add-mask::$MEDIA_API_PASSWORD"
 
           if [[ ! -f "$release_dir/.release-ready" ]]; then
             [[ ! -e "$release_dir" ]] || { echo "Incomplete release exists: $release_dir" >&2; exit 1; }
@@ -43,6 +52,18 @@ jobs:
           install -d -m 750 "$deploy_root/state" "$deploy_root/repositories"
           exec 9>"$deploy_root/state/deploy.lock"
           flock -w 1800 9
+          sync_media_password() {
+            local target="$1"
+            local temporary
+            [[ -f "$target" ]] || return 0
+            temporary="$(mktemp "${target}.next.XXXXXX")"
+            awk '!/^MEDIA_API_PASSWORD=/' "$target" > "$temporary"
+            printf 'MEDIA_API_PASSWORD=%s\n' "$MEDIA_API_PASSWORD" >> "$temporary"
+            chmod 600 "$temporary"
+            mv -f "$temporary" "$target"
+          }
+          sync_media_password "$env_file"
+          sync_media_password "$pending_env_file"
           docker network inspect molitva-backend >/dev/null 2>&1 || docker network create molitva-backend
           compose=(docker compose --env-file "$env_file" --project-directory "$release_dir" -f "$release_dir/docker-compose.yml" -f "$release_dir/docker-compose.production.yml")
           report_failure() {
@@ -56,6 +77,19 @@ jobs:
           trap report_failure EXIT
           "${compose[@]}" config --quiet
           "${compose[@]}" up -d --build --remove-orphans --wait --wait-timeout 300
+          "${compose[@]}" exec -T prayer node --input-type=module - <<'NODE'
+          const endpoint = new URL('/getRoomList', process.env.MEDIA_BASE_URL);
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ pass: process.env.MEDIA_API_PASSWORD, count: 0 }),
+          });
+          const result = await response.json().catch(() => null);
+          if (!response.ok || result?.status !== 'success') {
+            throw new Error(`Media API authentication failed with HTTP ${response.status}`);
+          }
+          console.log('Media API authentication passed.');
+          NODE
           "${compose[@]}" ps
           trap - EXIT
           ln -sfn "$release_dir" "$current"
