@@ -12,6 +12,7 @@ const WORKER_TASK_NAMES = Object.freeze([
   'outbox',
   'cleanup_presence',
   'recover_leases',
+  'auto_start_scheduled',
   'deadlines',
   'expire_approvals',
   'reminders',
@@ -92,6 +93,7 @@ function startWorkers(options = {}) {
   );
   repeat('cleanup_presence', schedulerTasks.cleanupPresence, 10000);
   repeat('recover_leases', schedulerTasks.recoverLeases, 10000);
+  repeat('auto_start_scheduled', schedulerTasks.autoStartScheduled, 5000);
   repeat('deadlines', schedulerTasks.deadlines, 10000);
   repeat('expire_approvals', schedulerTasks.expireApprovals, 60000);
   repeat('reminders', schedulerTasks.reminders, 60000);

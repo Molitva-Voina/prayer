@@ -95,7 +95,10 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
     });
     assert.deepEqual(media.getPlayback('/getRecord/hash-314'), { url: `${base}/getRecord/hash-314` });
     assert.throws(() => media.revokeConnection('connection-id'), /отзыв отдельного соединения/);
-    assert.throws(() => media.applyParticipantAccess(), /изменение прав отдельного участника/);
+    assert.deepEqual(await media.applyParticipantAccess(), {
+      applied: false,
+      reconnectRequired: true,
+    });
     await media.startRecording('314', plannedEndAt);
     await media.stopRecording('314', false);
     await media.finishRoom('314');

@@ -1,4 +1,4 @@
-const { ApprovalStatus, SessionStatus, DeliveryStatus } = require('@prisma/client');
+const { ApprovalStatus, SessionStatus, DeliveryStatus, MediaRoomStatus } = require('@prisma/client');
 const settings = require('../config/settings');
 const { prisma } = require('../api/models');
 const { enqueue, realtime, enqueueDomainEvent, enqueueStorageDeletion } = require('../services/outbox');
@@ -86,6 +86,63 @@ async function expireApprovals() {
         topic: 'prayer.notification.approval_decided',
         key: `session:${item.sessionId}:request:${current.requestNumber}:expired`,
         payload: { sessionId: String(item.sessionId), decision: 'expired', requestNumber: current.requestNumber },
+      });
+    });
+}
+async function autoStartScheduled() {
+  const currentTime = now();
+  const sessions = await prisma.prayerSession.findMany({
+    where: {
+      status: SessionStatus.SCHEDULED,
+      plannedAt: { lte: currentTime },
+      plannedEndAt: { gt: currentTime },
+      approval: { status: { in: [ApprovalStatus.APPROVED, ApprovalStatus.WAIVED] } },
+    },
+    select: { id: true },
+    take: 100,
+  });
+  for (const session of sessions)
+    await prisma.$transaction(async (tx) => {
+      const rows =
+        await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${session.id} FOR UPDATE SKIP LOCKED`;
+      if (!rows.length) return;
+      const current = await tx.prayerSession.findUnique({
+        where: { id: session.id },
+        include: { approval: true },
+      });
+      const startTime = now();
+      if (
+        !current ||
+        current.status !== SessionStatus.SCHEDULED ||
+        ![ApprovalStatus.APPROVED, ApprovalStatus.WAIVED].includes(current.approval?.status) ||
+        current.plannedAt > startTime ||
+        current.plannedEndAt <= startTime
+      )
+        return;
+      await tx.sessionIntegration.upsert({
+        where: { sessionId: current.id },
+        create: {
+          sessionId: current.id,
+          provider: settings.integrations.mediaProvider,
+          status: MediaRoomStatus.CREATING,
+        },
+        update: {
+          provider: settings.integrations.mediaProvider,
+          status: MediaRoomStatus.CREATING,
+          lastError: null,
+        },
+      });
+      await enqueue(tx, {
+        sessionId: current.id,
+        topic: 'prayer.media.prepare',
+        key: `session:${current.id}:revision:${current.contentRevision}:prepare`,
+        payload: {
+          sessionId: String(current.id),
+          contentRevision: current.contentRevision,
+          plannedAt: current.plannedAt,
+          plannedEndAt: current.plannedEndAt,
+          automatic: true,
+        },
       });
     });
 }
@@ -280,6 +337,7 @@ module.exports = {
   recoverLeases,
   cleanupPresence,
   expireApprovals,
+  autoStartScheduled,
   deadlines,
   reminders,
   reconcileMedia,

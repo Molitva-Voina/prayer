@@ -84,6 +84,7 @@ test('Prisma errors map to the common v6 error codes', () => {
 test('worker observability uses bounded task fields and no error payload', async () => {
   const { startWorkers, WORKER_TASK_NAMES } = require('../src/workers');
   const records = [];
+  const calledTasks = new Set();
   const logger = {
     info(fields, message) {
       records.push({ level: 'info', fields, message });
@@ -96,6 +97,7 @@ test('worker observability uses bounded task fields and no error payload', async
     [
       'cleanupPresence',
       'recoverLeases',
+      'autoStartScheduled',
       'deadlines',
       'expireApprovals',
       'reminders',
@@ -105,6 +107,7 @@ test('worker observability uses bounded task fields and no error payload', async
     ].map((name) => [
       name,
       async () => {
+        calledTasks.add(name);
         if (name === 'deadlines') throw Object.assign(new Error('secret payload'), { code: 'P1001' });
       },
     ]),
@@ -117,7 +120,8 @@ test('worker observability uses bounded task fields and no error payload', async
   });
   await new Promise((resolve) => setImmediate(resolve));
   await workers.stop();
-  assert.equal(WORKER_TASK_NAMES.length, 10);
+  assert.equal(WORKER_TASK_NAMES.length, 11);
+  assert.equal(calledTasks.has('autoStartScheduled'), true);
   assert.equal(records.filter((item) => item.message === 'prayer_worker_ready').length, 1);
   const failure = records.find((item) => item.message === 'prayer_worker_task_failed');
   assert.equal(failure.fields.taskName, 'deadlines');

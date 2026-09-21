@@ -3,7 +3,7 @@ const { errors } = require('../../errors/app-error');
 const { requestJson } = require('../http-client');
 
 class CommunityAdapter {
-  async assertOwner(groupId, auth) {
+  async assertPrayerCreator(groupId, auth) {
     if (!settings.integrations.communityBaseUrl) {
       throw errors.unavailable('DEPENDENCY_UNAVAILABLE', 'Community Service не настроен');
     }
@@ -23,12 +23,28 @@ class CommunityAdapter {
       ]);
     } catch (error) {
       if (error.dependencyStatus === 404) {
-        throw errors.forbidden('COMMUNITY_OWNER_REQUIRED', 'Трансляцию может создать только владелец сообщества');
+        throw errors.forbidden(
+          'COMMUNITY_PRAYER_PERMISSION_REQUIRED',
+          'Создавать молитвы может владелец сообщества или назначенный им ведущий',
+        );
       }
       throw error;
     }
-    if (!group?.isChurchCommunity || !membership || membership.role !== 'OWNER' || membership.status !== 'ACTIVE') {
-      throw errors.forbidden('COMMUNITY_OWNER_REQUIRED', 'Трансляцию может создать только владелец сообщества');
+    const allowed =
+      membership?.status === 'ACTIVE' && (membership.role === 'OWNER' || membership.canCreatePrayer === true);
+    if (!group || !membership || !allowed) {
+      throw errors.forbidden(
+        'COMMUNITY_PRAYER_PERMISSION_REQUIRED',
+        'Создавать молитвы может владелец сообщества или назначенный им ведущий',
+      );
+    }
+    return membership;
+  }
+
+  async assertOwner(groupId, auth) {
+    const membership = await this.assertPrayerCreator(groupId, auth);
+    if (membership.role !== 'OWNER') {
+      throw errors.forbidden('COMMUNITY_OWNER_REQUIRED', 'Требуются права владельца сообщества');
     }
     return membership;
   }

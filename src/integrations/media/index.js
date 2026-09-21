@@ -93,10 +93,10 @@ class MediaAdapter {
   }
 
   applyParticipantAccess() {
-    throw errors.unavailable(
-      'MEDIA_PROVIDER_CAPABILITY_UNAVAILABLE',
-      'Медиасервер не поддерживает изменение прав отдельного участника',
-    );
+    // The current provider uses room-wide speaker/listener PINs. Persisting the
+    // new voice role is enough for the next media-token request; an active
+    // client reconnects when its mediaAccessVersion changes.
+    return Promise.resolve({ applied: false, reconnectRequired: true });
   }
 
   finishRoom(externalRoomId) {

@@ -38,6 +38,7 @@ const enumMap = (value, values, path, optional = false) => {
 };
 const asId = (value, path = 'id') => v.id(value, path);
 const now = () => new Date();
+const INSTANT_SESSION_DURATION_MS = 2 * 60 * 60 * 1000;
 const sessionInclude = { approval: true, integration: true, members: true, _count: { select: { likes: true } } };
 
 async function lockSession(tx, sessionId) {
@@ -175,12 +176,16 @@ function normalizeSessionBody(body, { patch = false } = {}) {
     'transcriptionRequested',
     'assignedToUserId',
     'coverAssetId',
+    ...(patch ? [] : ['startImmediately']),
     ...(patch ? [] : ['communityId']),
     patch ? 'expectedRevision' : 'clientRequestKey',
   ];
   v.exact(body, allowed);
   const result = {};
   if (!patch && body.communityId !== undefined) result.communityId = asId(body.communityId, 'communityId');
+  if (!patch && body.startImmediately !== undefined) {
+    v.boolean(body.startImmediately, 'startImmediately');
+  }
   if (!patch || body.name !== undefined) result.name = v.string(body.name, 'name', { min: 1, max: 150 });
   if (body.description !== undefined)
     result.description = v.string(body.description, 'description', { max: 10000, trim: false });
@@ -323,12 +328,23 @@ class PrayerService {
   }
 
   async createSession(body, auth, key) {
-    assertSessionCreator(auth);
     const parsed = normalizeSessionBody(body);
+    const startImmediately = body.startImmediately === true;
     if (settings.mvp.communityOnlyMode && !parsed.communityId) {
       throw errors.badRequest('COMMUNITY_REQUIRED', 'Для первого запуска молитва должна относиться к сообществу');
     }
-    if (parsed.communityId) await community.assertOwner(parsed.communityId, auth);
+    const communityMembership = parsed.communityId
+      ? await community.assertPrayerCreator(parsed.communityId, auth)
+      : null;
+    if (!communityMembership) assertSessionCreator(auth);
+    if (startImmediately && (body.plannedAt !== undefined || body.plannedEndAt !== undefined)) {
+      throw errors.badRequest('VALIDATION_FAILED', 'Для немедленного запуска время определяет сервер');
+    }
+    if (startImmediately) {
+      const plannedAt = now();
+      parsed.plannedAt = plannedAt;
+      parsed.plannedEndAt = new Date(plannedAt.getTime() + INSTANT_SESSION_DURATION_MS);
+    }
     const clientRequestKey = v.uuid(body.clientRequestKey, 'clientRequestKey');
     if (key?.toLowerCase() !== clientRequestKey)
       throw errors.badRequest('VALIDATION_FAILED', 'Idempotency-Key и clientRequestKey должны совпадать');
@@ -344,7 +360,7 @@ class PrayerService {
       if (!asset || String(asset.uploadedByUserId) !== auth.userId)
         throw errors.badRequest('ASSET_INVALID', 'Обложка недоступна');
     }
-    const approvalRequired = explicitApprovalRequired(auth, assignedToUserId, format);
+    const approvalRequired = communityMembership ? false : explicitApprovalRequired(auth, assignedToUserId, format);
     return runIdempotent(
       {
         userId: auth.userId,
@@ -374,10 +390,44 @@ class PrayerService {
                 format,
                 visibility,
                 approvalRequired,
+                ...(startImmediately ? { status: SessionStatus.SCHEDULED } : {}),
               },
             });
             if (assignedToUserId)
               await tx.sessionApproval.update({ where: { sessionId: created.id }, data: { assignedToUserId } });
+            if (startImmediately) {
+              await tx.sessionIntegration.upsert({
+                where: { sessionId: created.id },
+                create: {
+                  sessionId: created.id,
+                  provider: settings.integrations.mediaProvider,
+                  status: MediaRoomStatus.CREATING,
+                },
+                update: {
+                  provider: settings.integrations.mediaProvider,
+                  status: MediaRoomStatus.CREATING,
+                  lastError: null,
+                },
+              });
+              await enqueue(tx, {
+                sessionId: created.id,
+                topic: 'prayer.media.prepare',
+                key: `session:${created.id}:revision:${created.contentRevision}:prepare`,
+                payload: {
+                  sessionId: String(created.id),
+                  contentRevision: created.contentRevision,
+                  plannedAt: created.plannedAt,
+                  plannedEndAt: created.plannedEndAt,
+                },
+              });
+              await enqueueDomainEvent(
+                tx,
+                created,
+                'prayer.session.scheduled.v1',
+                `event:session:${created.id}:revision:${created.contentRevision}:scheduled`,
+                { plannedAt: created.plannedAt, plannedEndAt: created.plannedEndAt },
+              );
+            }
             return tx.prayerSession.findUnique({ where: { id: created.id }, include: sessionInclude });
           });
         } catch (error) {
@@ -466,8 +516,6 @@ class PrayerService {
       assertRevision(session, body.expectedRevision);
       if (session.status !== SessionStatus.DRAFT)
         throw errors.conflict('STATE_CONFLICT', 'Планировать можно только черновик');
-      if (session.prayerSource !== PrayerSource.UNSPECIFIED && !session.prayerTextSnapshot)
-        throw errors.conflict('STATE_CONFLICT', 'Текст молитвы не заполнен');
       const updated = await tx.prayerSession.update({
         where: { id },
         data: { status: SessionStatus.SCHEDULED, plannedAt, plannedEndAt },

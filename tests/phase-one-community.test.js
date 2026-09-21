@@ -15,7 +15,7 @@ function listen(handler) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-test('Community owner check forwards the user bearer token and accepts only active OWNER', async (t) => {
+test('Community prayer creator check forwards the bearer token and accepts an active owner', async (t) => {
   const seen = [];
   const server = await listen((req, res) => {
     seen.push({ url: req.url, authorization: req.headers.authorization });
@@ -28,7 +28,7 @@ test('Community owner check forwards the user bearer token and accepts only acti
   t.after(() => server.close());
   settings.integrations.communityBaseUrl = `http://127.0.0.1:${server.address().port}`;
 
-  const membership = await new CommunityAdapter().assertOwner(17n, { accessToken: 'user-access-token' });
+  const membership = await new CommunityAdapter().assertPrayerCreator(17n, { accessToken: 'user-access-token' });
   assert.equal(membership.role, 'OWNER');
   assert.deepEqual(
     new Set(seen.map((request) => `${request.url}:${request.authorization}`)),
@@ -36,28 +36,26 @@ test('Community owner check forwards the user bearer token and accepts only acti
   );
 });
 
-test('Community owner check rejects a regular member', async (t) => {
+test('Community prayer creator check accepts a delegated active member', async (t) => {
   const server = await listen((req, res) => {
     res.setHeader('content-type', 'application/json');
     const data = req.url.endsWith('/membership')
-      ? { role: 'MEMBER', status: 'ACTIVE' }
+      ? { role: 'MEMBER', status: 'ACTIVE', canCreatePrayer: true }
       : { id: '17', isChurchCommunity: true };
     res.end(JSON.stringify({ data, meta: {} }));
   });
   t.after(() => server.close());
   settings.integrations.communityBaseUrl = `http://127.0.0.1:${server.address().port}`;
 
-  await assert.rejects(
-    new CommunityAdapter().assertOwner(17n, { accessToken: 'user-access-token' }),
-    (error) => error.statusCode === 403 && error.code === 'COMMUNITY_OWNER_REQUIRED',
-  );
+  const membership = await new CommunityAdapter().assertPrayerCreator(17n, { accessToken: 'user-access-token' });
+  assert.equal(membership.canCreatePrayer, true);
 });
 
-test('Community owner check rejects a non-church community', async (t) => {
+test('Community prayer creator check rejects a member without delegated permission', async (t) => {
   const server = await listen((req, res) => {
     res.setHeader('content-type', 'application/json');
     const data = req.url.endsWith('/membership')
-      ? { role: 'OWNER', status: 'ACTIVE' }
+      ? { role: 'MEMBER', status: 'ACTIVE', canCreatePrayer: false }
       : { id: '17', isChurchCommunity: false };
     res.end(JSON.stringify({ data, meta: {} }));
   });
@@ -65,8 +63,8 @@ test('Community owner check rejects a non-church community', async (t) => {
   settings.integrations.communityBaseUrl = `http://127.0.0.1:${server.address().port}`;
 
   await assert.rejects(
-    new CommunityAdapter().assertOwner(17n, { accessToken: 'user-access-token' }),
-    (error) => error.statusCode === 403 && error.code === 'COMMUNITY_OWNER_REQUIRED',
+    new CommunityAdapter().assertPrayerCreator(17n, { accessToken: 'user-access-token' }),
+    (error) => error.statusCode === 403 && error.code === 'COMMUNITY_PRAYER_PERMISSION_REQUIRED',
   );
 });
 

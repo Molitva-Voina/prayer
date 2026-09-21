@@ -1489,6 +1489,10 @@ components:
         visibility: { $ref: '#/components/schemas/Visibility' }
         format: { $ref: '#/components/schemas/Format' }
         urgency: { $ref: '#/components/schemas/Urgency' }
+        startImmediately:
+          type: boolean
+          default: false
+          description: Создать медиакомнату и начать эфир сразу после создания сессии
         prayerSource: { type: string, enum: [catalog, custom, unspecified] }
         prayerTextId: { $ref: '#/components/schemas/BigIntId' }
         prayerCategoryId: { $ref: '#/components/schemas/BigIntId' }
