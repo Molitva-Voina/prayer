@@ -33,7 +33,15 @@ jobs:
           current="$deploy_root/repositories/$service"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ -f "$env_file" ]] || { echo "Missing $env_file" >&2; exit 1; }
-          [[ -n "$MEDIA_API_PASSWORD" ]] || { echo "Missing production secret MEDIA_API_PASSWORD" >&2; exit 1; }
+          if [[ -z "$MEDIA_API_PASSWORD" ]]; then
+            media_password_line="$(grep '^MEDIA_API_PASSWORD=' "$env_file" | tail -n 1 || true)"
+            [[ -n "$media_password_line" ]] || {
+              echo "Missing MEDIA_API_PASSWORD in both GitHub production secrets and $env_file" >&2
+              exit 1
+            }
+            MEDIA_API_PASSWORD="${media_password_line#MEDIA_API_PASSWORD=}"
+          fi
+          [[ -n "$MEDIA_API_PASSWORD" ]] || { echo "MEDIA_API_PASSWORD must not be empty" >&2; exit 1; }
           [[ "$MEDIA_API_PASSWORD" != *$'\n'* && "$MEDIA_API_PASSWORD" != *$'\r'* ]] || {
             echo "MEDIA_API_PASSWORD must be a single-line value" >&2
             exit 1

@@ -56,6 +56,7 @@ test('Compose, OpenAPI and environment separate Identity and monitoring credenti
 test('production deploy installs and verifies the Media API credential', () => {
   const workflow = read('.github/workflows/deploy-self-hosted.yml');
   assert.match(workflow, /MEDIA_API_PASSWORD: \$\{\{ secrets\.MEDIA_API_PASSWORD \}\}/);
+  assert.match(workflow, /grep '\^MEDIA_API_PASSWORD=' "\$env_file"/);
   assert.match(workflow, /sync_media_password "\$env_file"/);
   assert.match(workflow, /sync_media_password "\$pending_env_file"/);
   assert.match(workflow, /new URL\('\/getRoomList', process\.env\.MEDIA_BASE_URL\)/);
