@@ -58,6 +58,20 @@ class CommunityAdapter {
     }
     return membership;
   }
+
+  async isOwner(groupId, auth) {
+    if (!settings.integrations.communityBaseUrl || !auth?.accessToken) return false;
+    try {
+      const membership = await requestJson(settings.integrations.communityBaseUrl, `/v1/groups/${groupId}/membership`, {
+        token: auth.accessToken,
+        timeoutMs: settings.integrations.timeoutMs,
+      });
+      return membership?.status === 'ACTIVE' && membership.role === 'OWNER';
+    } catch (error) {
+      if ([403, 404].includes(error.dependencyStatus)) return false;
+      throw error;
+    }
+  }
 }
 
 module.exports = { CommunityAdapter, community: new CommunityAdapter() };

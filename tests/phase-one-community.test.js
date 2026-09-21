@@ -51,6 +51,21 @@ test('Community prayer creator check accepts a delegated active member', async (
   assert.equal(membership.canCreatePrayer, true);
 });
 
+test('Community owner check distinguishes the owner from a delegated prayer creator', async (t) => {
+  let role = 'OWNER';
+  const server = await listen((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ data: { role, status: 'ACTIVE', canCreatePrayer: true }, meta: {} }));
+  });
+  t.after(() => server.close());
+  settings.integrations.communityBaseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const adapter = new CommunityAdapter();
+  assert.equal(await adapter.isOwner(17n, { accessToken: 'owner-token' }), true);
+  role = 'MEMBER';
+  assert.equal(await adapter.isOwner(17n, { accessToken: 'member-token' }), false);
+});
+
 test('Community prayer creator check rejects a member without delegated permission', async (t) => {
   const server = await listen((req, res) => {
     res.setHeader('content-type', 'application/json');

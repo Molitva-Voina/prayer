@@ -35,6 +35,14 @@ test('wildcard permission grants global Prayer permissions', () => {
   assert.equal(policy.mayRead(session('PRIVATE'), administrator), true);
 });
 
+test('session deletion is available to the author and global Prayer moderators', () => {
+  const current = session('PUBLIC');
+  assert.equal(policy.canDeleteSession(current, auth(1)), true);
+  assert.equal(policy.canDeleteSession(current, auth(7, ['prayer.moderation.manage'])), true);
+  assert.equal(policy.canDeleteSession(current, auth(8, ['prayer.sessions.manage'])), true);
+  assert.equal(policy.canDeleteSession(current, auth(9)), false);
+});
+
 test('local moderator cannot target another moderator and nobody can target host', () => {
   const current = session('PUBLIC', [{ userId: 2n, status: 'ACTIVE', role: 'MODERATOR' }]);
   assert.throws(() => policy.assertCanModerateTarget(current, auth(2), { userId: 3n, role: 'MODERATOR' }));

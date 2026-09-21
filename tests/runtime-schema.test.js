@@ -8,15 +8,13 @@ test('runtime migrations add durable runtime, upload-session and ownership bound
   const db = new PGlite();
   try {
     const root = path.join(__dirname, '../src/api/models/migrations');
-    await db.exec(await fs.readFile(path.join(root, '20260904000000_init_prayer/migration.sql'), 'utf8'));
-    await db.exec(await fs.readFile(path.join(root, '20260905000000_runtime_support/migration.sql'), 'utf8'));
-    await db.exec(await fs.readFile(path.join(root, '20260905010000_guest_access/migration.sql'), 'utf8'));
-    await db.exec(await fs.readFile(path.join(root, '20260905020000_observability/migration.sql'), 'utf8'));
-    await db.exec(
-      await fs.readFile(path.join(root, '20260908000000_minio_event_bus_notifications/migration.sql'), 'utf8'),
-    );
-    await db.exec(await fs.readFile(path.join(root, '20260908010000_media_server_contract/migration.sql'), 'utf8'));
-    await db.exec(await fs.readFile(path.join(root, '20260908020000_transcription_callback/migration.sql'), 'utf8'));
+    const migrations = (await fs.readdir(root, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    for (const migration of migrations) {
+      await db.exec(await fs.readFile(path.join(root, migration, 'migration.sql'), 'utf8'));
+    }
     const tables = await db.query(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema='prayer' AND table_type='BASE TABLE'",
     );
@@ -25,6 +23,16 @@ test('runtime migrations add durable runtime, upload-session and ownership bound
       "SELECT column_name FROM information_schema.columns WHERE table_schema='prayer' AND table_name='media_jobs' AND column_name IN ('result_url','transcription_text') ORDER BY column_name",
     );
     assert.deepEqual(mediaResultColumns.rows, [{ column_name: 'transcription_text' }]);
+    const automaticColumns = await db.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema='prayer' AND table_name='prayer_sessions' AND column_name LIKE 'automatic_schedule_%' ORDER BY column_name",
+    );
+    assert.deepEqual(automaticColumns.rows, [
+      { column_name: 'automatic_schedule_key' },
+      { column_name: 'automatic_schedule_window_id' },
+    ]);
+    await db.exec(
+      "INSERT INTO prayer.prayer_sessions(created_by_user_id,name,status,prayer_source,planned_at,planned_end_at,approval_required) VALUES (2,'Молитва без фиксированного текста','scheduled','catalog',now()+interval '1 hour',now()+interval '2 hours',false)",
+    );
     await db.exec(
       "INSERT INTO prayer.metric_counters(name,value) VALUES ('guest_connections_expired',1) ON CONFLICT(name) DO UPDATE SET value=prayer.metric_counters.value+1",
     );

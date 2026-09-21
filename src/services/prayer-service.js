@@ -85,6 +85,19 @@ function assertSessionCreator(auth) {
     throw errors.forbidden('SESSION_CREATOR_REQUIRED', 'Создавать трансляции могут только священнослужители и храмы');
   }
 }
+async function canDeleteSession(session, auth) {
+  if (policy.canDeleteSession(session, auth)) return true;
+  return Boolean(session.communityId && (await community.isOwner(String(session.communityId), auth)));
+}
+
+async function assertCanDeleteSession(session, auth) {
+  if (!(await canDeleteSession(session, auth))) {
+    throw errors.forbidden(
+      'SESSION_DELETE_PERMISSION_REQUIRED',
+      'Удалить молитву может автор, владелец сообщества или модератор Prayer',
+    );
+  }
+}
 async function notifyAffected(tx, session, reason) {
   const [members, likes] = await Promise.all([
     tx.sessionMember.findMany({
@@ -322,9 +335,12 @@ class PrayerService {
       });
       return presenters.publicSessionDetail({ ...row, guestOnlineCount });
     }
-    return policy.mayRead(row, auth)
-      ? presenters.sessionDetail(row, auth)
-      : presenters.sessionCard(row, { privateSummary: row.visibility === SessionVisibility.PRIVATE });
+    if (!policy.mayRead(row, auth)) {
+      return presenters.sessionCard(row, { privateSummary: row.visibility === SessionVisibility.PRIVATE });
+    }
+    const detail = presenters.sessionDetail(row, auth);
+    detail.capabilities.delete = await canDeleteSession(row, auth);
+    return detail;
   }
 
   async createSession(body, auth, key) {
@@ -344,6 +360,10 @@ class PrayerService {
       const plannedAt = now();
       parsed.plannedAt = plannedAt;
       parsed.plannedEndAt = new Date(plannedAt.getTime() + INSTANT_SESSION_DURATION_MS);
+    }
+    const scheduledOnCreate = Boolean(parsed.plannedAt && parsed.plannedEndAt);
+    if (scheduledOnCreate && parsed.plannedEndAt <= parsed.plannedAt) {
+      throw errors.badRequest('VALIDATION_FAILED', 'plannedEndAt должен быть позже plannedAt');
     }
     const clientRequestKey = v.uuid(body.clientRequestKey, 'clientRequestKey');
     if (key?.toLowerCase() !== clientRequestKey)
@@ -390,7 +410,7 @@ class PrayerService {
                 format,
                 visibility,
                 approvalRequired,
-                ...(startImmediately ? { status: SessionStatus.SCHEDULED } : {}),
+                ...(scheduledOnCreate ? { status: SessionStatus.SCHEDULED } : {}),
               },
             });
             if (assignedToUserId)
@@ -420,6 +440,8 @@ class PrayerService {
                   plannedEndAt: created.plannedEndAt,
                 },
               });
+            }
+            if (scheduledOnCreate)
               await enqueueDomainEvent(
                 tx,
                 created,
@@ -427,7 +449,6 @@ class PrayerService {
                 `event:session:${created.id}:revision:${created.contentRevision}:scheduled`,
                 { plannedAt: created.plannedAt, plannedEndAt: created.plannedEndAt },
               );
-            }
             return tx.prayerSession.findUnique({ where: { id: created.id }, include: sessionInclude });
           });
         } catch (error) {
@@ -674,23 +695,75 @@ class PrayerService {
     });
   }
 
-  async removeSession(sessionIdValue, body, auth, admin = false) {
+  async removeSession(sessionIdValue, body, auth, _admin = false) {
     v.exact(body, ['reason']);
     const reason = assertReason(body);
     const id = asId(sessionIdValue, 'sessionId');
     return withActor(auth.userId, async (tx) => {
       const session = await lockSession(tx, id);
-      if (admin) {
-        if (!policy.hasPermission(auth, 'prayer.sessions.manage')) throw errors.forbidden();
-      } else policy.assertHost(session, auth);
+      await assertCanDeleteSession(session, auth);
       if (session.deletedAt) return;
-      if (![SessionStatus.FINISHED, SessionStatus.CANCELLED].includes(session.status))
-        throw errors.conflict('STATE_CONFLICT', 'Сначала завершите или отмените сессию');
+      const removedAt = now();
+      if (session.status === SessionStatus.LIVE) {
+        await tx.sessionConnection.updateMany({
+          where: { sessionId: id, disconnectedAt: null },
+          data: { disconnectedAt: removedAt, disconnectReason: reason },
+        });
+        const finished = await tx.prayerSession.update({
+          where: { id },
+          data: { status: SessionStatus.FINISHED, endedAt: removedAt },
+        });
+        await tx.sessionIntegration.updateMany({ where: { sessionId: id }, data: { status: MediaRoomStatus.CLOSING } });
+        await enqueue(tx, {
+          sessionId: id,
+          topic: 'prayer.media.close',
+          key: `session:${id}:delete-close`,
+          payload: { sessionId: String(id), reason },
+        });
+        await realtime(tx, finished, 'session.finished', { reason });
+        await enqueueDomainEvent(
+          tx,
+          finished,
+          'prayer.session.ended.v1',
+          `event:session:${id}:revision:${finished.contentRevision}:ended`,
+          { endedAt: removedAt },
+        );
+      } else if ([SessionStatus.DRAFT, SessionStatus.SCHEDULED].includes(session.status)) {
+        const cancelled = await tx.prayerSession.update({
+          where: { id },
+          data: { status: SessionStatus.CANCELLED, cancelledAt: removedAt, cancellationReason: reason },
+        });
+        await tx.outboxEvent.updateMany({
+          where: { sessionId: id, topic: 'prayer.media.prepare', status: DeliveryStatus.PENDING },
+          data: { status: DeliveryStatus.DELIVERED, deliveredAt: removedAt },
+        });
+        await enqueue(tx, {
+          sessionId: id,
+          topic: 'prayer.media.close',
+          key: `session:${id}:delete-close`,
+          payload: { sessionId: String(id), reason },
+        });
+        await realtime(tx, cancelled, 'session.updated', { reason });
+        await enqueueDomainEvent(
+          tx,
+          cancelled,
+          'prayer.session.cancelled.v1',
+          `event:session:${id}:revision:${cancelled.contentRevision}:cancelled`,
+          { cancelledAt: removedAt, reasonCode: 'moderation' },
+        );
+      }
       await closeGuestConnections(tx, id, 'session_deleted');
-      await tx.prayerSession.update({
+      const removed = await tx.prayerSession.update({
         where: { id },
-        data: { deletedAt: now(), deletedByUserId: BigInt(auth.userId), deletionReason: reason, coverAssetId: null },
+        data: {
+          deletedAt: removedAt,
+          deletedByUserId: BigInt(auth.userId),
+          deletionReason: reason,
+          coverAssetId: null,
+        },
       });
+      await notifyAffected(tx, removed, 'deleted');
+      await realtime(tx, removed, 'session.deleted', { reason });
       if (session.coverAssetId) {
         const cover = await tx.asset.findUnique({ where: { id: session.coverAssetId } });
         if (cover) await enqueueStorageDeletion(tx, cover.storageKey, `asset:${cover.id}:session-deleted`, cover.id);

@@ -5,6 +5,7 @@ const isHost = (session, auth) => Boolean(auth && String(session.createdByUserId
 const memberOf = (session, auth) => session.members?.find((row) => String(row.userId) === auth?.userId);
 const isGlobalModerator = (auth) => p(auth, 'prayer.moderation.manage');
 const canManageSessions = (auth) => p(auth, 'prayer.sessions.manage');
+const canDeleteSession = (session, auth) => isHost(session, auth) || canManageSessions(auth) || isGlobalModerator(auth);
 
 function maySeeSummary(session, auth) {
   if (session.deletedAt) return false;
@@ -71,4 +72,5 @@ module.exports = {
   moderationLevel,
   assertLocalModeration,
   assertCanModerateTarget,
+  canDeleteSession,
 };

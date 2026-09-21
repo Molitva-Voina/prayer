@@ -71,6 +71,7 @@ paths:
     delete:
       tags: [Sessions]
       operationId: deleteSession
+      description: Автор, глобальный модератор Prayer или владелец связанного сообщества удаляет молитву с обязательной причиной.
       requestBody: { $ref: '#/components/requestBodies/Reason' }
       responses: { '204': { description: Deleted }, '409': { $ref: '#/components/responses/Error' } }
   /sessions/{sessionId}/schedule:
