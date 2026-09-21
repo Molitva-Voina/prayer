@@ -256,9 +256,9 @@ async function expireApprovals() {
       });
     });
 }
-async function autoStartScheduled() {
+async function autoStartScheduled(database = prisma) {
   const currentTime = now();
-  const sessions = await prisma.prayerSession.findMany({
+  const sessions = await database.prayerSession.findMany({
     where: {
       status: SessionStatus.SCHEDULED,
       plannedAt: { lte: currentTime },
@@ -269,13 +269,13 @@ async function autoStartScheduled() {
     take: 100,
   });
   for (const session of sessions)
-    await prisma.$transaction(async (tx) => {
+    await database.$transaction(async (tx) => {
       const rows =
         await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${session.id} FOR UPDATE SKIP LOCKED`;
       if (!rows.length) return;
       const current = await tx.prayerSession.findUnique({
         where: { id: session.id },
-        include: { approval: true },
+        include: { approval: true, integration: true },
       });
       const startTime = now();
       if (
@@ -286,6 +286,23 @@ async function autoStartScheduled() {
         current.plannedEndAt <= startTime
       )
         return;
+      if (
+        ['CREATING', 'READY'].includes(current.integration?.status) &&
+        current.integration.mediaRoomExternalId &&
+        current.integration.mediaCredentials
+      ) {
+        await enqueue(tx, {
+          sessionId: current.id,
+          topic: 'prayer.media.reconcile',
+          key: `session:${current.id}:revision:${current.contentRevision}:activate-prepared`,
+          payload: {
+            sessionId: String(current.id),
+            reason: 'activate_prepared_room',
+          },
+        });
+        return;
+      }
+      if (current.integration?.status === MediaRoomStatus.CREATING) return;
       await tx.sessionIntegration.upsert({
         where: { sessionId: current.id },
         create: {

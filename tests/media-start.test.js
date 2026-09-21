@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { OutboxWorker } = require('../src/workers/outbox-worker');
+const { autoStartScheduled } = require('../src/workers/schedulers');
 
 const startedSession = () => {
   const plannedAt = new Date(Date.now() - 60_000);
@@ -127,4 +128,32 @@ test('reconciliation recovers a prepared room without waiting for an active part
   assert.equal(fixture.integrationUpdates[0].status, 'READY');
   assert.equal(fixture.sessionUpdates[0].status, 'LIVE');
   assert.equal(finishCalls, 0);
+});
+
+test('automatic start queues activation without rewriting a prepared integration', async () => {
+  const session = startedSession();
+  const outboxEvents = [];
+  const transaction = {
+    $queryRaw: async () => [{ id: session.id }],
+    prayerSession: { findUnique: async () => session },
+    sessionIntegration: {
+      upsert: async () => assert.fail('prepared integration must not be rewritten'),
+    },
+    outboxEvent: {
+      upsert: async ({ create }) => {
+        outboxEvents.push(create);
+        return create;
+      },
+    },
+  };
+  const database = {
+    prayerSession: { findMany: async () => [{ id: session.id }] },
+    $transaction: async (callback) => callback(transaction),
+  };
+
+  await autoStartScheduled(database);
+
+  assert.equal(outboxEvents.length, 1);
+  assert.equal(outboxEvents[0].topic, 'prayer.media.reconcile');
+  assert.equal(outboxEvents[0].deduplicationKey, 'session:5:revision:3:activate-prepared');
 });
