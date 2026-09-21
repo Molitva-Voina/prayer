@@ -120,7 +120,11 @@ async function notifyAffected(tx, session, reason) {
       payload: { sessionId: String(session.id), contentRevision: session.contentRevision, reason },
     });
 }
-async function prayerData(body, auth, existing = null) {
+function mayUseCustomPrayerText(auth, communityAuthorized = false) {
+  return communityAuthorized || policy.hasPermission(auth, 'prayer.custom_text.use');
+}
+
+async function prayerData(body, auth, existing = null, { communityAuthorized = false } = {}) {
   const source =
     body.prayerSource === undefined
       ? (existing?.prayerSource ?? PrayerSource.CATALOG)
@@ -147,7 +151,7 @@ async function prayerData(body, auth, existing = null) {
   if (source === PrayerSource.CUSTOM) {
     if (body.prayerTextId !== undefined || body.prayerCategoryId !== undefined)
       throw errors.badRequest('VALIDATION_FAILED', 'Каталожные ID несовместимы с custom');
-    if (!policy.hasPermission(auth, 'prayer.custom_text.use')) throw errors.forbidden();
+    if (!mayUseCustomPrayerText(auth, communityAuthorized)) throw errors.forbidden();
     const customName = body.customPrayerName ?? existing?.prayerNameSnapshot;
     const customText = body.customPrayerText ?? existing?.prayerTextSnapshot;
     return {
@@ -370,7 +374,7 @@ class PrayerService {
       throw errors.badRequest('VALIDATION_FAILED', 'Idempotency-Key и clientRequestKey должны совпадать');
     const assignedToUserId = body.assignedToUserId ? asId(body.assignedToUserId, 'assignedToUserId') : null;
     if (assignedToUserId) await identity.assertReviewer(assignedToUserId);
-    const snapshot = await prayerData(body, auth);
+    const snapshot = await prayerData(body, auth, null, { communityAuthorized: Boolean(communityMembership) });
     const format = parsed.format ?? SessionFormat.REGULAR;
     const visibility = parsed.visibility ?? SessionVisibility.PUBLIC;
     if (format === SessionFormat.FAMILY && visibility !== SessionVisibility.INVITE_ONLY)
@@ -480,7 +484,9 @@ class PrayerService {
       'customPrayerName',
       'customPrayerText',
     ].some((key) => body[key] !== undefined);
-    const snapshot = changesPrayer ? await prayerData(body, auth, before) : {};
+    const snapshot = changesPrayer
+      ? await prayerData(body, auth, before, { communityAuthorized: Boolean(before.communityId) })
+      : {};
     const assignedToUserId =
       body.assignedToUserId === undefined
         ? before.approval?.assignedToUserId
@@ -1313,5 +1319,6 @@ module.exports = {
   assertRevision,
   assertRequest,
   assertSessionCreator,
+  mayUseCustomPrayerText,
   enumMap,
 };

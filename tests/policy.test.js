@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const policy = require('../src/policies/session-policy');
 const presenters = require('../src/api/presenters');
+const { mayUseCustomPrayerText } = require('../src/services/prayer-service');
 
 const auth = (userId, permissions = []) => ({ userId: String(userId), permissions: new Set(permissions) });
 const session = (visibility, members = []) => ({
@@ -33,6 +34,12 @@ test('wildcard permission grants global Prayer permissions', () => {
   const administrator = auth(9, ['*']);
   assert.equal(policy.hasPermission(administrator, 'prayer.sessions.manage'), true);
   assert.equal(policy.mayRead(session('PRIVATE'), administrator), true);
+});
+
+test('community prayer creators may provide their own prayer text', () => {
+  assert.equal(mayUseCustomPrayerText(auth(9), true), true);
+  assert.equal(mayUseCustomPrayerText(auth(9, ['prayer.custom_text.use'])), true);
+  assert.equal(mayUseCustomPrayerText(auth(9)), false);
 });
 
 test('session deletion is available to the author and global Prayer moderators', () => {
