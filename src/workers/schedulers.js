@@ -1,11 +1,178 @@
 const { ApprovalStatus, SessionStatus, DeliveryStatus, MediaRoomStatus } = require('@prisma/client');
+const { createHash } = require('node:crypto');
 const settings = require('../config/settings');
-const { prisma } = require('../api/models');
+const { prisma, withActor } = require('../api/models');
+const { community } = require('../integrations/community');
 const { enqueue, realtime, enqueueDomainEvent, enqueueStorageDeletion } = require('../services/outbox');
 const { closeGuestConnections, enqueueRevoke, recordGuestExpiration } = require('../services/guest-service');
 const { recordOperationalMetric } = require('../middleware/metrics');
 
 const now = () => new Date();
+const AUTOMATIC_LOOKAHEAD_MS = 10 * 60 * 1000;
+
+function localDateParts(date, timezone) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  return Object.fromEntries(
+    parts.filter((part) => part.type !== 'literal').map((part) => [part.type, Number.parseInt(part.value, 10)]),
+  );
+}
+
+function calendarDate(parts, dayOffset = 0) {
+  const value = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + dayOffset));
+  return { year: value.getUTCFullYear(), month: value.getUTCMonth() + 1, day: value.getUTCDate() };
+}
+
+function weekday(parts) {
+  const day = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
+  return day === 0 ? 7 : day;
+}
+
+function zonedDateTimeToUtc(parts, timezone) {
+  const target = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0);
+  let result = target;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const actual = localDateParts(new Date(result), timezone);
+    const actualValue = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second);
+    const delta = target - actualValue;
+    result += delta;
+    if (delta === 0) break;
+  }
+  return new Date(result);
+}
+
+function automaticScheduleKey(groupId, windowId, plannedAt) {
+  return `community:${groupId}:window:${windowId}:start:${plannedAt.toISOString()}`;
+}
+
+function deterministicUuid(value) {
+  const hash = createHash('sha256').update(value).digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
+function automaticOccurrences(config, currentTime = now()) {
+  const dates = new Map();
+  for (const offset of [-1, 0, 1]) {
+    const parts = localDateParts(new Date(currentTime.getTime() + offset * 86400000), config.timezone);
+    const date = calendarDate(parts);
+    dates.set(`${date.year}-${date.month}-${date.day}`, date);
+  }
+  const occurrences = [];
+  for (const date of dates.values()) {
+    for (const window of config.windows ?? []) {
+      if (Number(window.weekday) !== weekday(date)) continue;
+      const startMinute = Number(window.startMinute);
+      const endMinute = Number(window.endMinute);
+      const startAt = zonedDateTimeToUtc(
+        { ...date, hour: Math.floor(startMinute / 60), minute: startMinute % 60 },
+        config.timezone,
+      );
+      const endDate = endMinute === 1440 ? calendarDate(date, 1) : date;
+      const endAt = zonedDateTimeToUtc(
+        {
+          ...endDate,
+          hour: endMinute === 1440 ? 0 : Math.floor(endMinute / 60),
+          minute: endMinute === 1440 ? 0 : endMinute % 60,
+        },
+        config.timezone,
+      );
+      if (endAt <= currentTime || startAt.getTime() > currentTime.getTime() + AUTOMATIC_LOOKAHEAD_MS) continue;
+      occurrences.push({
+        groupId: String(config.groupId),
+        groupName: String(config.groupName),
+        ownerUserId: String(config.ownerUserId),
+        windowId: String(window.id),
+        label: window.label == null ? null : String(window.label),
+        plannedAt: startAt,
+        plannedEndAt: endAt,
+        key: automaticScheduleKey(config.groupId, window.id, startAt),
+      });
+    }
+  }
+  return occurrences;
+}
+
+async function syncAutomaticCommunitySchedules() {
+  const configurations = await community.listAutomaticPrayerSchedules();
+  const currentTime = now();
+  const occurrences = configurations.flatMap((config) => automaticOccurrences(config, currentTime));
+  const expectedKeys = new Set(occurrences.map((occurrence) => occurrence.key));
+
+  const pending = await prisma.prayerSession.findMany({
+    where: {
+      automaticScheduleKey: { not: null },
+      status: SessionStatus.SCHEDULED,
+      plannedEndAt: { gt: currentTime },
+    },
+    select: { id: true, automaticScheduleKey: true },
+  });
+  for (const session of pending) {
+    if (expectedKeys.has(session.automaticScheduleKey)) continue;
+    await prisma.$transaction(async (tx) => {
+      const rows =
+        await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${session.id} FOR UPDATE SKIP LOCKED`;
+      if (!rows.length) return;
+      const current = await tx.prayerSession.findUnique({ where: { id: session.id } });
+      if (!current || current.status !== SessionStatus.SCHEDULED || !current.automaticScheduleKey) return;
+      const cancelledAt = now();
+      const cancelled = await tx.prayerSession.update({
+        where: { id: current.id },
+        data: {
+          status: SessionStatus.CANCELLED,
+          cancelledAt,
+          cancellationReason: 'automatic_schedule_disabled_or_changed',
+        },
+      });
+      await realtime(tx, cancelled, 'session.cancelled', { reason: 'schedule-change' });
+      await enqueueDomainEvent(
+        tx,
+        cancelled,
+        'prayer.session.cancelled.v1',
+        `event:session:${cancelled.id}:revision:${cancelled.contentRevision}:cancelled`,
+        { cancelledAt, reasonCode: 'schedule-change' },
+      );
+    });
+  }
+
+  for (const occurrence of occurrences) {
+    await withActor(occurrence.ownerUserId, async (tx) => {
+      const existing = await tx.prayerSession.findUnique({ where: { automaticScheduleKey: occurrence.key } });
+      if (existing) return;
+      const fallbackName = `Молитва сообщества «${occurrence.groupName}»`;
+      const name = (occurrence.label || fallbackName).slice(0, 150);
+      const created = await tx.prayerSession.create({
+        data: {
+          createdByUserId: BigInt(occurrence.ownerUserId),
+          communityId: BigInt(occurrence.groupId),
+          clientRequestKey: deterministicUuid(occurrence.key),
+          automaticScheduleKey: occurrence.key,
+          automaticScheduleWindowId: BigInt(occurrence.windowId),
+          status: SessionStatus.SCHEDULED,
+          name,
+          description: `Автоматическая молитва по расписанию сообщества «${occurrence.groupName}».`,
+          approvalRequired: false,
+          plannedAt: occurrence.plannedAt,
+          plannedEndAt: occurrence.plannedEndAt,
+        },
+      });
+      await enqueueDomainEvent(
+        tx,
+        created,
+        'prayer.session.scheduled.v1',
+        `event:session:${created.id}:revision:${created.contentRevision}:scheduled`,
+        { plannedAt: created.plannedAt, plannedEndAt: created.plannedEndAt },
+      );
+    });
+  }
+}
 async function recoverLeases() {
   await prisma.outboxEvent.updateMany({
     where: { status: DeliveryStatus.PROCESSING, lockedUntil: { lt: now() } },
@@ -337,10 +504,12 @@ module.exports = {
   recoverLeases,
   cleanupPresence,
   expireApprovals,
+  syncAutomaticCommunitySchedules,
   autoStartScheduled,
   deadlines,
   reminders,
   reconcileMedia,
   cleanupOrphanAssets,
   cleanupUploads,
+  automaticOccurrences,
 };

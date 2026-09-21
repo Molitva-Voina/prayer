@@ -3,6 +3,16 @@ const { errors } = require('../../errors/app-error');
 const { requestJson } = require('../http-client');
 
 class CommunityAdapter {
+  async listAutomaticPrayerSchedules() {
+    if (!settings.integrations.communityBaseUrl) {
+      throw errors.unavailable('DEPENDENCY_UNAVAILABLE', 'Community Service не настроен');
+    }
+    const schedules = await requestJson(settings.integrations.communityBaseUrl, '/v1/automatic-prayer-schedules', {
+      timeoutMs: settings.integrations.timeoutMs,
+    });
+    return Array.isArray(schedules) ? schedules : [];
+  }
+
   async assertPrayerCreator(groupId, auth) {
     if (!settings.integrations.communityBaseUrl) {
       throw errors.unavailable('DEPENDENCY_UNAVAILABLE', 'Community Service не настроен');

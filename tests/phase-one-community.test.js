@@ -68,6 +68,24 @@ test('Community prayer creator check rejects a member without delegated permissi
   );
 });
 
+test('automatic community schedule resolves a weekly window in its own timezone', () => {
+  const { automaticOccurrences } = require('../src/workers/schedulers');
+  const occurrences = automaticOccurrences(
+    {
+      groupId: '17',
+      groupName: 'Приход святителя Николая',
+      ownerUserId: '7',
+      timezone: 'Europe/Moscow',
+      windows: [{ id: '31', weekday: 1, startMinute: 780, endMinute: 840, label: 'Молебен' }],
+    },
+    new Date('2026-09-21T09:55:00.000Z'),
+  );
+  assert.equal(occurrences.length, 1);
+  assert.equal(occurrences[0].plannedAt.toISOString(), '2026-09-21T10:00:00.000Z');
+  assert.equal(occurrences[0].plannedEndAt.toISOString(), '2026-09-21T11:00:00.000Z');
+  assert.match(occurrences[0].key, /community:17:window:31:start:/);
+});
+
 test('session creation is limited to clergy and church accounts', () => {
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'clergy', verified: true }));
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'church', verified: true }));

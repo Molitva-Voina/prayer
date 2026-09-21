@@ -8,6 +8,8 @@ model PrayerSession {
   createdByUserId            BigInt            @map("created_by_user_id") @db.BigInt
   communityId                BigInt?           @map("community_id") @db.BigInt
   clientRequestKey           String            @default(dbgenerated("gen_random_uuid()")) @map("client_request_key") @db.Uuid
+  automaticScheduleKey       String?           @unique(map: "prayer_sessions_automatic_schedule_key_key") @map("automatic_schedule_key") @db.VarChar(180)
+  automaticScheduleWindowId  BigInt?           @map("automatic_schedule_window_id") @db.BigInt
   visibility                 SessionVisibility @default(PUBLIC)
   format                     SessionFormat     @default(REGULAR)
   urgency                    SessionUrgency    @default(NORMAL)
