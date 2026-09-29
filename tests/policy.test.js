@@ -64,6 +64,7 @@ test('anonymous presenter is an explicit whitelist without internal or personal 
     format: 'REGULAR',
     urgency: 'NORMAL',
     prayerSource: 'CUSTOM',
+    prayerTextId: 11n,
     prayerNameSnapshot: 'Prayer',
     prayerTextSnapshot: 'Body',
     prayerCategoryNameSnapshot: null,
@@ -80,6 +81,7 @@ test('anonymous presenter is an explicit whitelist without internal or personal 
     _count: { likes: 2, guestConnections: 1 },
   });
   assert.equal(dto.guestOnlineCount, 1);
+  assert.equal(dto.prayerTextId, '11');
   for (const field of ['createdByUserId', 'contentRevision', 'approval', 'integration', 'me', 'recordingRequested']) {
     assert.equal(Object.hasOwn(dto, field), false, field);
   }

@@ -260,6 +260,7 @@ class PrayerService {
     if (query.format) where.format = enumMap(query.format, SessionFormat, 'format');
     if (query.urgency) where.urgency = enumMap(query.urgency, SessionUrgency, 'urgency');
     if (query.categoryId) where.prayerCategoryId = asId(query.categoryId, 'categoryId');
+    if (query.prayerTextId) where.prayerTextId = asId(query.prayerTextId, 'prayerTextId');
     if (query.communityId) where.communityId = asId(query.communityId, 'communityId');
     if (query.from || query.to)
       where.plannedAt = {

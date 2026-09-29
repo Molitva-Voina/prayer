@@ -21,6 +21,7 @@ const base = (session) => ({
 function sessionCard(session, { privateSummary = false } = {}) {
   return {
     ...base(session),
+    prayerTextId: session.prayerTextId ? String(session.prayerTextId) : null,
     isPrivate: session.visibility !== 'PUBLIC',
     interestCount: session._count?.likes ?? session.interestCount ?? 0,
     ...(privateSummary ? {} : { description: session.description }),
@@ -78,6 +79,7 @@ function publicSessionCard(session) {
     urgency: lower(session.urgency),
     status: lower(session.status),
     coverAssetId: session.coverAssetId ? String(session.coverAssetId) : null,
+    prayerTextId: session.prayerTextId ? String(session.prayerTextId) : null,
     plannedAt: session.plannedAt,
     plannedEndAt: session.plannedEndAt,
     startedAt: session.startedAt,
