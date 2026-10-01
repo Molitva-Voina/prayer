@@ -8,9 +8,6 @@ class ContentAdapter {
     let data;
     try {
       data = await requestJson(settings.integrations.contentBaseUrl, `/api/v1/prayers/${prayerTextId}`, {
-        token: settings.auth.identityServicePrivateKey
-          ? getServiceToken(settings.integrations.contentAudience, [settings.integrations.contentScope])
-          : settings.integrations.contentToken,
         timeoutMs: settings.integrations.timeoutMs,
       });
     } catch (error) {

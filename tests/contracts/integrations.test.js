@@ -73,6 +73,7 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
     const snapshot = await content.prayerSnapshot(11n, 2n);
     assert.equal(snapshot.prayerTextSnapshot, 'Text');
     assert.equal(snapshot.prayerTextId, 11n);
+    assert.equal(seen.find((item) => item.url === '/api/v1/prayers/11').authorization, undefined);
     const plannedAt = new Date('2033-05-18T03:33:20.000Z');
     const plannedEndAt = new Date('2033-05-18T04:33:20.000Z');
     const room = await media.createRoom(3n, { plannedAt, plannedEndAt }, 'stable-key');
