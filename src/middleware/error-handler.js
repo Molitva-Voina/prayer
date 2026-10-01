@@ -49,6 +49,11 @@ const errorHandler = (err, req, res, _next) => {
       errorType: String(err?.name ?? 'Error').slice(0, 64),
       errorCode: /^P\d{4}$/.test(String(err?.code ?? '')) ? err.code : undefined,
       code: safe.code,
+      dependency: typeof err?.dependency === 'string' ? err.dependency.slice(0, 64) : undefined,
+      dependencyCause: typeof err?.dependencyCause === 'string' ? err.dependencyCause.slice(0, 64) : undefined,
+      dependencyStatus: Number.isInteger(err?.dependencyStatus) ? err.dependencyStatus : undefined,
+      dependencyRequestId:
+        typeof err?.dependencyRequestId === 'string' ? err.dependencyRequestId.slice(0, 128) : undefined,
       requestId: req.id,
     },
     'Request failed',

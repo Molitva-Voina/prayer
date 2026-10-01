@@ -3,6 +3,7 @@ const settings = require('../config/settings');
 const { recordDependencyError } = require('../middleware/metrics');
 
 function dependencyFor(baseUrl) {
+  if (!baseUrl) return 'unknown';
   if (baseUrl === settings.auth.identityBaseUrl) return 'identity';
   if (baseUrl === settings.integrations.contentBaseUrl) return 'content';
   if (baseUrl === settings.integrations.communityBaseUrl) return 'community';
@@ -13,12 +14,34 @@ function dependencyFor(baseUrl) {
   return 'unknown';
 }
 
+const dependencyLabel = (dependency) =>
+  ({
+    identity: 'Identity',
+    content: 'Content',
+    community: 'Community',
+    media: 'Media',
+    notifications: 'Notifications',
+    guest_challenge: 'Guest Challenge',
+    storage: 'Storage',
+  })[dependency] ?? 'Внутренний сервис';
+
+function unavailable(baseUrl, cause, upstreamStatus = null, upstreamRequestId = null) {
+  const dependency = dependencyFor(baseUrl);
+  const code = `DEPENDENCY_${dependency.toUpperCase()}_UNAVAILABLE`;
+  const error = errors.unavailable(code, `${dependencyLabel(dependency)} временно недоступен`);
+  error.dependency = dependency;
+  error.dependencyCause = cause;
+  error.dependencyStatus = upstreamStatus;
+  error.dependencyRequestId = upstreamRequestId;
+  return error;
+}
+
 async function requestJson(
   baseUrl,
   path,
   { method = 'GET', token, headers = {}, body, timeoutMs = 5000, expectedStatuses } = {},
 ) {
-  if (!baseUrl) throw errors.unavailable();
+  if (!baseUrl) throw unavailable(baseUrl, 'not_configured');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -35,15 +58,13 @@ async function requestJson(
     });
     const payload = response.status === 204 ? null : await response.json().catch(() => null);
     if (!response.ok || (expectedStatuses && !expectedStatuses.includes(response.status))) {
-      const error = errors.unavailable('DEPENDENCY_UNAVAILABLE', 'Обязательный сервис временно недоступен');
-      error.dependencyStatus = response.status;
-      throw error;
+      throw unavailable(baseUrl, 'upstream_rejected', response.status, response.headers.get('x-request-id'));
     }
     return payload?.data ?? payload;
   } catch (error) {
     recordDependencyError(dependencyFor(baseUrl));
     if (error.statusCode) throw error;
-    throw errors.unavailable('DEPENDENCY_UNAVAILABLE', 'Обязательный сервис временно недоступен');
+    throw unavailable(baseUrl, error?.name === 'AbortError' ? 'timeout' : 'network_error');
   } finally {
     clearTimeout(timer);
   }

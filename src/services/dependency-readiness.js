@@ -50,6 +50,7 @@ async function checkReadiness() {
     rabbitMq,
     notificationOutbox,
     identity,
+    community,
     content,
     media,
     notifications,
@@ -61,6 +62,7 @@ async function checkReadiness() {
     workerReady('worker_event_bus_health_last_success'),
     workerReady('worker_outbox_last_success'),
     httpReady(settings.auth.identityBaseUrl),
+    httpReady(settings.integrations.communityBaseUrl),
     httpReady(
       settings.integrations.contentBaseUrl,
       serviceToken(
@@ -88,6 +90,7 @@ async function checkReadiness() {
       rabbitMq,
       notificationOutbox,
       identity,
+      community,
       content,
       media,
       notifications,
