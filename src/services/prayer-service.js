@@ -79,6 +79,42 @@ function explicitApprovalRequired(auth, assignedToUserId, format) {
   );
 }
 
+async function resolveApprovalReviewer(auth, assignedToUserId = null) {
+  if (assignedToUserId) return assignedToUserId;
+  const reviewers = await identity.availableReviewers({ page: 1, limit: 100 });
+  const reviewer = reviewers.find((candidate) => String(candidate.id) !== auth.userId);
+  if (!reviewer) {
+    throw errors.conflict(
+      'PRAYER_REVIEWER_UNAVAILABLE',
+      'Сейчас нет доступного благословляющего. Попробуйте создать молитву позже',
+    );
+  }
+  return BigInt(reviewer.id);
+}
+
+async function requestApproval(tx, session, auth, assignedToUserId) {
+  const approval = await tx.sessionApproval.update({
+    where: { sessionId: session.id },
+    data: {
+      status: ApprovalStatus.PENDING,
+      requestedByUserId: BigInt(auth.userId),
+      assignedToUserId,
+    },
+  });
+  await enqueue(tx, {
+    sessionId: session.id,
+    recipientUserId: assignedToUserId,
+    topic: 'prayer.notification.approval_requested',
+    key: `session:${session.id}:revision:${session.contentRevision}:request:${approval.requestNumber}:approval-requested`,
+    payload: {
+      sessionId: String(session.id),
+      contentRevision: session.contentRevision,
+      requestNumber: approval.requestNumber,
+    },
+  });
+  return approval;
+}
+
 function assertSessionCreator(auth) {
   const mayManageSessions = policy.hasPermission(auth, 'prayer.sessions.manage');
   if (!['clergy', 'church'].includes(auth?.accountType) && !mayManageSessions) {
@@ -385,7 +421,9 @@ class PrayerService {
       if (!asset || String(asset.uploadedByUserId) !== auth.userId)
         throw errors.badRequest('ASSET_INVALID', 'Обложка недоступна');
     }
-    const approvalRequired = communityMembership ? false : explicitApprovalRequired(auth, assignedToUserId, format);
+    const approvalRequired = explicitApprovalRequired(auth, assignedToUserId, format);
+    const approvalReviewerId =
+      approvalRequired && scheduledOnCreate ? await resolveApprovalReviewer(auth, assignedToUserId) : assignedToUserId;
     return runIdempotent(
       {
         userId: auth.userId,
@@ -418,8 +456,14 @@ class PrayerService {
                 ...(scheduledOnCreate ? { status: SessionStatus.SCHEDULED } : {}),
               },
             });
-            if (assignedToUserId)
-              await tx.sessionApproval.update({ where: { sessionId: created.id }, data: { assignedToUserId } });
+            if (approvalRequired && scheduledOnCreate) {
+              await requestApproval(tx, created, auth, approvalReviewerId);
+            } else if (approvalReviewerId) {
+              await tx.sessionApproval.update({
+                where: { sessionId: created.id },
+                data: { assignedToUserId: approvalReviewerId },
+              });
+            }
             if (startImmediately) {
               await tx.sessionIntegration.upsert({
                 where: { sessionId: created.id },
@@ -538,6 +582,11 @@ class PrayerService {
     const plannedEndAt = v.date(body.plannedEndAt, 'plannedEndAt');
     if (plannedEndAt <= plannedAt)
       throw errors.badRequest('VALIDATION_FAILED', 'plannedEndAt должен быть позже plannedAt');
+    const candidate = await prisma.prayerSession.findUnique({ where: { id }, include: { approval: true } });
+    if (candidate) policy.assertHost(candidate, auth);
+    const approvalReviewerId = candidate?.approvalRequired
+      ? await resolveApprovalReviewer(auth, candidate.approval?.assignedToUserId)
+      : null;
     return withActor(auth.userId, async (tx) => {
       const session = await lockSession(tx, id);
       policy.assertHost(session, auth);
@@ -549,6 +598,9 @@ class PrayerService {
         data: { status: SessionStatus.SCHEDULED, plannedAt, plannedEndAt },
         include: sessionInclude,
       });
+      if (updated.approvalRequired && updated.approval.status !== ApprovalStatus.PENDING) {
+        await requestApproval(tx, updated, auth, approvalReviewerId);
+      }
       await notifyAffected(tx, updated, 'scheduled');
       await realtime(tx, updated, 'session.updated');
       await enqueueDomainEvent(
@@ -1320,6 +1372,7 @@ module.exports = {
   assertRevision,
   assertRequest,
   assertSessionCreator,
+  explicitApprovalRequired,
   mayUseCustomPrayerText,
   enumMap,
 };

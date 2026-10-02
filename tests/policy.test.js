@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const policy = require('../src/policies/session-policy');
 const presenters = require('../src/api/presenters');
-const { mayUseCustomPrayerText } = require('../src/services/prayer-service');
+const { explicitApprovalRequired, mayUseCustomPrayerText } = require('../src/services/prayer-service');
 
 const auth = (userId, permissions = []) => ({ userId: String(userId), permissions: new Set(permissions) });
 const session = (visibility, members = []) => ({
@@ -40,6 +40,26 @@ test('community prayer creators may provide their own prayer text', () => {
   assert.equal(mayUseCustomPrayerText(auth(9), true), true);
   assert.equal(mayUseCustomPrayerText(auth(9, ['prayer.custom_text.use'])), true);
   assert.equal(mayUseCustomPrayerText(auth(9)), false);
+});
+
+test('community membership does not waive the prayer approval policy', () => {
+  assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'church', verified: false }, null, 'REGULAR'), true);
+  assert.equal(
+    explicitApprovalRequired(
+      { ...auth(9, ['prayer.requests.review']), accountType: 'church', verified: true },
+      null,
+      'REGULAR',
+    ),
+    false,
+  );
+  assert.equal(
+    explicitApprovalRequired({ ...auth(9), accountType: 'layperson', verified: true }, 12n, 'REGULAR'),
+    true,
+  );
+  assert.equal(
+    explicitApprovalRequired({ ...auth(9), accountType: 'layperson', verified: true }, null, 'FAMILY'),
+    false,
+  );
 });
 
 test('session deletion is available to the author and global Prayer moderators', () => {
