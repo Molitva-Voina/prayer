@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { DeliveryStatus, MediaJobStatus } = require('@prisma/client');
 const settings = require('../config/settings');
+const { logger } = require('../config/logger');
 const { prisma } = require('../api/models');
 const { media } = require('../integrations/media');
 const { notifications } = require('../integrations/notifications');
@@ -148,8 +149,18 @@ class OutboxWorker {
         !['APPROVED', 'WAIVED'].includes(session.approval.status) ||
         session.plannedAt > now() ||
         session.plannedEndAt <= now()
-      )
+      ) {
+        logger.info(
+          {
+            eventId: event.id,
+            sessionId: event.sessionId ? String(event.sessionId) : null,
+            sessionStatus: session?.status ?? null,
+            approvalStatus: session?.approval?.status ?? null,
+          },
+          'prayer_media_prepare_skipped',
+        );
         return;
+      }
       const result = await this.media.createRoom(
         event.sessionId,
         { plannedAt: session.plannedAt, plannedEndAt: session.plannedEndAt },
@@ -362,6 +373,17 @@ class OutboxWorker {
         lastError: safeError,
       },
     });
+    logger.warn(
+      {
+        eventId: event.id,
+        sessionId: event.sessionId ? String(event.sessionId) : null,
+        topic: event.topic,
+        attemptCount: event.attemptCount,
+        terminal,
+        errorCode: safeError,
+      },
+      'prayer_outbox_delivery_failed',
+    );
   }
   async tick() {
     const event = await this.claim();

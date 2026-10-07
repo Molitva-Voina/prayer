@@ -41,6 +41,8 @@ const now = () => new Date();
 const INSTANT_SESSION_DURATION_MS = 2 * 60 * 60 * 1000;
 const sessionInclude = { approval: true, integration: true, members: true, _count: { select: { likes: true } } };
 
+const shouldPrepareImmediately = (startImmediately, approvalRequired) => startImmediately && !approvalRequired;
+
 async function lockSession(tx, sessionId) {
   const rows = await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${sessionId} FOR UPDATE`;
   if (!rows.length) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
@@ -464,7 +466,7 @@ class PrayerService {
                 data: { assignedToUserId: approvalReviewerId },
               });
             }
-            if (startImmediately) {
+            if (shouldPrepareImmediately(startImmediately, approvalRequired)) {
               await tx.sessionIntegration.upsert({
                 where: { sessionId: created.id },
                 create: {
@@ -1373,6 +1375,7 @@ module.exports = {
   assertRequest,
   assertSessionCreator,
   explicitApprovalRequired,
+  shouldPrepareImmediately,
   mayUseCustomPrayerText,
   enumMap,
 };

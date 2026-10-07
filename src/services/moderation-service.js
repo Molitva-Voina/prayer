@@ -12,6 +12,7 @@ const {
   DeliveryStatus,
   MediaRoomStatus,
 } = require('@prisma/client');
+const settings = require('../config/settings');
 const { prisma, withActor } = require('../api/models');
 const { errors } = require('../errors/app-error');
 const v = require('../utils/validation');
@@ -29,6 +30,51 @@ const include = { approval: true, integration: true, members: true, _count: { se
 const id = (value, path) => v.id(value, path);
 const reason = (body) => v.reason(body.reason);
 const status = (value) => (typeof value === 'string' ? value.toLowerCase() : value);
+
+function approvalStartsNow(session, currentTime = now()) {
+  return (
+    session.status === SessionStatus.SCHEDULED && session.plannedAt <= currentTime && currentTime < session.plannedEndAt
+  );
+}
+
+async function queueMediaAfterApproval(tx, session, requestNumber, currentTime = now()) {
+  if (!approvalStartsNow(session, currentTime)) return false;
+  if (
+    ['CREATING', 'READY'].includes(session.integration?.status) &&
+    session.integration.mediaRoomExternalId &&
+    session.integration.mediaCredentials
+  ) {
+    await enqueue(tx, {
+      sessionId: session.id,
+      topic: 'prayer.media.reconcile',
+      key: `session:${session.id}:approval:${requestNumber}:activate-prepared`,
+      payload: { sessionId: String(session.id), reason: 'approval_granted' },
+    });
+    return true;
+  }
+  await tx.sessionIntegration.upsert({
+    where: { sessionId: session.id },
+    create: {
+      sessionId: session.id,
+      provider: settings.integrations.mediaProvider,
+      status: MediaRoomStatus.CREATING,
+    },
+    update: { status: MediaRoomStatus.CREATING, lastError: null },
+  });
+  await enqueue(tx, {
+    sessionId: session.id,
+    topic: 'prayer.media.prepare',
+    key: `session:${session.id}:approval:${requestNumber}:prepare`,
+    payload: {
+      sessionId: String(session.id),
+      contentRevision: session.contentRevision,
+      plannedAt: session.plannedAt,
+      plannedEndAt: session.plannedEndAt,
+    },
+  });
+  return true;
+}
+
 function page(rows, take, fn) {
   const more = rows.length > take;
   const kept = rows.slice(0, take);
@@ -166,24 +212,7 @@ class ModerationService {
           reason: why,
         },
       });
-      if (
-        decision === 'APPROVED' &&
-        session.urgency === 'SOS' &&
-        session.plannedAt <= now() &&
-        now() < session.plannedEndAt
-      ) {
-        await tx.sessionIntegration.upsert({
-          where: { sessionId },
-          create: { sessionId, provider: 'default', status: MediaRoomStatus.CREATING },
-          update: { status: MediaRoomStatus.CREATING },
-        });
-        await enqueue(tx, {
-          sessionId,
-          topic: 'prayer.media.prepare',
-          key: `session:${sessionId}:revision:${session.contentRevision}:prepare`,
-          payload: { sessionId: String(sessionId), contentRevision: session.contentRevision },
-        });
-      }
+      if (decision === 'APPROVED') await queueMediaAfterApproval(tx, session, row.requestNumber);
       await realtime(tx, session, 'approval.updated');
       return presenters.approval(row);
     });
@@ -726,4 +755,9 @@ class ModerationService {
   }
 }
 
-module.exports = { ModerationService, moderationService: new ModerationService() };
+module.exports = {
+  ModerationService,
+  moderationService: new ModerationService(),
+  approvalStartsNow,
+  queueMediaAfterApproval,
+};

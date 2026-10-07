@@ -302,7 +302,35 @@ async function autoStartScheduled(database = prisma) {
         });
         return;
       }
-      if (current.integration?.status === MediaRoomStatus.CREATING) return;
+      if (['CREATING', 'READY'].includes(current.integration?.status)) {
+        await tx.sessionIntegration.upsert({
+          where: { sessionId: current.id },
+          create: {
+            sessionId: current.id,
+            provider: settings.integrations.mediaProvider,
+            status: MediaRoomStatus.CREATING,
+          },
+          update: {
+            provider: settings.integrations.mediaProvider,
+            status: MediaRoomStatus.CREATING,
+            lastError: null,
+          },
+        });
+        await enqueue(tx, {
+          sessionId: current.id,
+          topic: 'prayer.media.prepare',
+          key: `session:${current.id}:revision:${current.contentRevision}:prepare-recovery`,
+          payload: {
+            sessionId: String(current.id),
+            contentRevision: current.contentRevision,
+            plannedAt: current.plannedAt,
+            plannedEndAt: current.plannedEndAt,
+            automatic: true,
+            recovery: true,
+          },
+        });
+        return;
+      }
       await tx.sessionIntegration.upsert({
         where: { sessionId: current.id },
         create: {

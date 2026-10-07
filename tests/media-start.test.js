@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 
 const { OutboxWorker } = require('../src/workers/outbox-worker');
 const { autoStartScheduled } = require('../src/workers/schedulers');
+const { queueMediaAfterApproval } = require('../src/services/moderation-service');
+const { shouldPrepareImmediately } = require('../src/services/prayer-service');
 
 const startedSession = () => {
   const plannedAt = new Date(Date.now() - 60_000);
@@ -156,4 +158,92 @@ test('automatic start queues activation without rewriting a prepared integration
   assert.equal(outboxEvents.length, 1);
   assert.equal(outboxEvents[0].topic, 'prayer.media.reconcile');
   assert.equal(outboxEvents[0].deduplicationKey, 'session:5:revision:3:activate-prepared');
+});
+
+test('immediate creation waits for a required approval before preparing media', () => {
+  assert.equal(shouldPrepareImmediately(true, true), false);
+  assert.equal(shouldPrepareImmediately(true, false), true);
+  assert.equal(shouldPrepareImmediately(false, false), false);
+});
+
+test('approval queues media preparation for an in-window regular session', async () => {
+  const plannedAt = new Date(Date.now() - 60_000);
+  const plannedEndAt = new Date(Date.now() + 60 * 60_000);
+  const session = {
+    id: 7n,
+    status: 'SCHEDULED',
+    urgency: 'NORMAL',
+    contentRevision: 2,
+    plannedAt,
+    plannedEndAt,
+    integration: { status: 'CREATING', mediaRoomExternalId: null, mediaCredentials: null },
+  };
+  const integrationUpserts = [];
+  const outboxEvents = [];
+  const tx = {
+    sessionIntegration: {
+      upsert: async (value) => {
+        integrationUpserts.push(value);
+        return value.create;
+      },
+    },
+    outboxEvent: {
+      upsert: async ({ create }) => {
+        outboxEvents.push(create);
+        return create;
+      },
+    },
+  };
+
+  assert.equal(await queueMediaAfterApproval(tx, session, 3, new Date()), true);
+  assert.equal(integrationUpserts.length, 1);
+  assert.equal(outboxEvents.length, 1);
+  assert.equal(outboxEvents[0].topic, 'prayer.media.prepare');
+  assert.equal(outboxEvents[0].deduplicationKey, 'session:7:approval:3:prepare');
+  assert.equal(outboxEvents[0].payload.plannedAt, plannedAt);
+  assert.equal(outboxEvents[0].payload.plannedEndAt, plannedEndAt);
+});
+
+test('automatic start recovers a creating integration without a prepared room', async () => {
+  const session = {
+    ...startedSession(),
+    id: 8n,
+    approval: { status: 'APPROVED' },
+    integration: {
+      status: 'CREATING',
+      provider: 'default',
+      mediaRoomExternalId: null,
+      mediaCredentials: null,
+    },
+  };
+  const integrationUpserts = [];
+  const outboxEvents = [];
+  const transaction = {
+    $queryRaw: async () => [{ id: session.id }],
+    prayerSession: { findUnique: async () => session },
+    sessionIntegration: {
+      upsert: async (value) => {
+        integrationUpserts.push(value);
+        return value.create;
+      },
+    },
+    outboxEvent: {
+      upsert: async ({ create }) => {
+        outboxEvents.push(create);
+        return create;
+      },
+    },
+  };
+  const database = {
+    prayerSession: { findMany: async () => [{ id: session.id }] },
+    $transaction: async (callback) => callback(transaction),
+  };
+
+  await autoStartScheduled(database);
+
+  assert.equal(integrationUpserts.length, 1);
+  assert.equal(outboxEvents.length, 1);
+  assert.equal(outboxEvents[0].topic, 'prayer.media.prepare');
+  assert.equal(outboxEvents[0].deduplicationKey, 'session:8:revision:3:prepare-recovery');
+  assert.equal(outboxEvents[0].payload.recovery, true);
 });
