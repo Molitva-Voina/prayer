@@ -71,14 +71,17 @@ function page(rows, pageSize, map) {
   const last = kept.at(-1);
   return { data: kept.map(map), nextCursor: more && last ? encodeCursor({ id: String(last.id) }) : null };
 }
-function explicitApprovalRequired(auth, assignedToUserId, format) {
-  if (assignedToUserId) return true;
-  if (format === SessionFormat.FAMILY) return false;
-  return !(
-    auth.verified &&
-    ['clergy', 'church'].includes(auth.accountType) &&
-    policy.hasPermission(auth, 'prayer.requests.review')
-  );
+function approvalWaivedForCreator(auth, format) {
+  return format === SessionFormat.FAMILY || Boolean(auth?.verified && ['clergy', 'church'].includes(auth.accountType));
+}
+
+function explicitApprovalRequired(auth, _assignedToUserId, format) {
+  return !approvalWaivedForCreator(auth, format);
+}
+
+function approvalRequiredForSession(auth, session, assignedToUserId = session.approval?.assignedToUserId) {
+  if (String(session.createdByUserId) !== auth.userId) return session.approvalRequired;
+  return explicitApprovalRequired(auth, assignedToUserId, session.format);
 }
 
 async function resolveApprovalReviewer(auth, assignedToUserId = null) {
@@ -555,7 +558,10 @@ class PrayerService {
       if (!asset || String(asset.uploadedByUserId) !== auth.userId)
         throw errors.badRequest('ASSET_INVALID', 'Обложка недоступна');
     }
-    parsed.approvalRequired = explicitApprovalRequired(auth, assignedToUserId, format);
+    parsed.approvalRequired =
+      String(before.createdByUserId) === auth.userId
+        ? explicitApprovalRequired(auth, assignedToUserId, format)
+        : before.approvalRequired;
     const row = await withActor(auth.userId, async (tx) => {
       const locked = await lockSession(tx, id);
       policy.assertHost(locked, auth);
@@ -586,7 +592,8 @@ class PrayerService {
       throw errors.badRequest('VALIDATION_FAILED', 'plannedEndAt должен быть позже plannedAt');
     const candidate = await prisma.prayerSession.findUnique({ where: { id }, include: { approval: true } });
     if (candidate) policy.assertHost(candidate, auth);
-    const approvalReviewerId = candidate?.approvalRequired
+    const candidateApprovalRequired = candidate ? approvalRequiredForSession(auth, candidate) : false;
+    const approvalReviewerId = candidateApprovalRequired
       ? await resolveApprovalReviewer(auth, candidate.approval?.assignedToUserId)
       : null;
     return withActor(auth.userId, async (tx) => {
@@ -595,9 +602,10 @@ class PrayerService {
       assertRevision(session, body.expectedRevision);
       if (session.status !== SessionStatus.DRAFT)
         throw errors.conflict('STATE_CONFLICT', 'Планировать можно только черновик');
+      const approvalRequired = approvalRequiredForSession(auth, session);
       const updated = await tx.prayerSession.update({
         where: { id },
-        data: { status: SessionStatus.SCHEDULED, plannedAt, plannedEndAt },
+        data: { status: SessionStatus.SCHEDULED, plannedAt, plannedEndAt, approvalRequired },
         include: sessionInclude,
       });
       if (updated.approvalRequired && updated.approval.status !== ApprovalStatus.PENDING) {
@@ -646,14 +654,22 @@ class PrayerService {
     v.exact(body, ['expectedRevision']);
     const id = asId(sessionIdValue, 'sessionId');
     return withActor(auth.userId, async (tx) => {
-      const session = await lockSession(tx, id);
+      let session = await lockSession(tx, id);
       policy.assertHost(session, auth);
       assertRevision(session, body.expectedRevision);
       if (session.status === SessionStatus.LIVE) return { status: 200, data: presenters.sessionDetail(session, auth) };
       if (session.status !== SessionStatus.SCHEDULED)
         throw errors.conflict('STATE_CONFLICT', 'Сессия не готова к запуску');
-      if (![ApprovalStatus.APPROVED, ApprovalStatus.WAIVED].includes(session.approval.status))
-        throw errors.conflict('APPROVAL_REQUIRED', 'Нужно актуальное благословение');
+      if (![ApprovalStatus.APPROVED, ApprovalStatus.WAIVED].includes(session.approval.status)) {
+        const creatorMayWaive =
+          String(session.createdByUserId) === auth.userId && approvalWaivedForCreator(auth, session.format);
+        if (!creatorMayWaive) throw errors.conflict('APPROVAL_REQUIRED', 'Нужно актуальное благословение');
+        session = await tx.prayerSession.update({
+          where: { id },
+          data: { approvalRequired: false },
+          include: sessionInclude,
+        });
+      }
       const current = now();
       if (current < session.plannedAt || current >= session.plannedEndAt)
         throw errors.conflict('STATE_CONFLICT', 'Запуск вне планового окна');
@@ -1375,6 +1391,8 @@ module.exports = {
   assertRequest,
   assertSessionCreator,
   explicitApprovalRequired,
+  approvalWaivedForCreator,
+  approvalRequiredForSession,
   shouldPrepareImmediately,
   mayUseCustomPrayerText,
   enumMap,
