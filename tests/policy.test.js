@@ -35,6 +35,27 @@ test('former admitted member may read history while invited and banned members m
   assert.equal(policy.mayRead(session('PUBLIC', [{ userId: 2n, status: 'BANNED' }]), auth(2)), false);
 });
 
+test('only active members of a live session may post prayer names', () => {
+  const live = { ...session('PUBLIC'), status: 'LIVE' };
+  assert.doesNotThrow(() =>
+    policy.assertMessageAuthor({ ...live, members: [{ userId: 2n, status: 'ACTIVE' }] }, auth(2)),
+  );
+  for (const status of ['LEFT', 'INVITED']) {
+    assert.throws(
+      () => policy.assertMessageAuthor({ ...live, members: [{ userId: 2n, status }] }, auth(2)),
+      (error) => error.statusCode === 403 && error.code === 'ACCESS_DENIED',
+    );
+  }
+  assert.throws(
+    () => policy.assertMessageAuthor({ ...live, members: [{ userId: 2n, status: 'BANNED' }] }, auth(2)),
+    (error) => error.statusCode === 403 && error.code === 'MEMBER_BANNED',
+  );
+  assert.throws(
+    () => policy.assertMessageAuthor({ ...session('PUBLIC'), members: [{ userId: 2n, status: 'ACTIVE' }] }, auth(2)),
+    (error) => error.statusCode === 409 && error.code === 'STATE_CONFLICT',
+  );
+});
+
 test('wildcard permission grants global Prayer permissions', () => {
   const administrator = auth(9, ['*']);
   assert.equal(policy.hasPermission(administrator, 'prayer.sessions.manage'), true);

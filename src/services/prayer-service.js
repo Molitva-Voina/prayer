@@ -1220,6 +1220,20 @@ class PrayerService {
   async createMessage(sessionIdValue, body, auth) {
     v.exact(body, ['text', 'clientMessageId']);
     const sessionId = asId(sessionIdValue, 'sessionId');
+    const session = await prisma.prayerSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        status: true,
+        deletedAt: true,
+        members: {
+          where: { userId: BigInt(auth.userId) },
+          select: { userId: true, status: true },
+          take: 1,
+        },
+      },
+    });
+    if (!session) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
+    policy.assertMessageAuthor(session, auth);
     const text = validatePrayerNameShape(body.text);
     const clientMessageId = v.uuid(body.clientMessageId, 'clientMessageId');
     const unique = { sessionId_userId_clientMessageId: { sessionId, userId: BigInt(auth.userId), clientMessageId } };

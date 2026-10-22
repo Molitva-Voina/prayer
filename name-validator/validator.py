@@ -79,7 +79,18 @@ def _recognized_as_full_name(value):
     if match is None or match.start != 0 or match.stop != len(candidate):
         return False
     fact = match.fact
-    return bool(getattr(fact, "first", None) or getattr(fact, "last", None))
+    first = getattr(fact, "first", None)
+    last = getattr(fact, "last", None)
+    if not (first or last):
+        return False
+    # NamesExtractor deliberately accepts any capitalized token as a possible
+    # surname. For a single plain word that turns common nouns such as «Стол»,
+    # «Хлеб» and «Чай» into false positives. Require Natasha to recognize a
+    # given name in that ambiguous case. Hyphenated/apostrophized names retain
+    # surname-only support (for example, Д'Артаньян).
+    if " " not in value and not any(separator in value for separator in SEPARATORS):
+        return bool(first)
+    return True
 
 
 def validate_name(value):

@@ -19,7 +19,16 @@ class ValidatorTest(unittest.TestCase):
                 self.assertTrue(validate_name(value)["valid"])
 
     def test_rejects_non_name_content(self):
-        for value in ("Natasha&", "Помолитесь за Ивана", "Иван, выздоравливай", "Иван и Петр"):
+        for value in (
+            "Natasha&",
+            "Помолитесь за Ивана",
+            "Иван, выздоравливай",
+            "Иван и Петр",
+            "Стол",
+            "Хлеб",
+            "Чай",
+            "Камень",
+        ):
             with self.subTest(value=value):
                 self.assertFalse(validate_name(value)["valid"])
 

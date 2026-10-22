@@ -37,6 +37,13 @@ function assertRead(session, auth) {
     throw errors.forbidden();
   }
 }
+function assertMessageAuthor(session, auth) {
+  if (session.deletedAt) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
+  if (session.status !== 'LIVE') throw errors.conflict('STATE_CONFLICT', 'Эфир не запущен');
+  const member = memberOf(session, auth);
+  if (member?.status === 'BANNED') throw errors.forbidden('MEMBER_BANNED', 'Участник заблокирован');
+  if (member?.status !== 'ACTIVE') throw errors.forbidden();
+}
 function assertHost(session, auth) {
   if (session.communityId && !isHost(session, auth)) throw errors.forbidden();
   if (!isHost(session, auth) && !canManageSessions(auth)) throw errors.forbidden();
@@ -68,6 +75,7 @@ module.exports = {
   mayRead,
   assertSummary,
   assertRead,
+  assertMessageAuthor,
   assertHost,
   moderationLevel,
   assertLocalModeration,
