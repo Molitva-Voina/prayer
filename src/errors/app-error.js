@@ -11,6 +11,8 @@ class AppError extends Error {
 const errors = {
   badRequest: (code = 'VALIDATION_FAILED', message = 'Некорректный запрос', details) =>
     new AppError(400, code, message, details),
+  unprocessable: (code = 'UNPROCESSABLE_ENTITY', message = 'Данные не прошли проверку', details) =>
+    new AppError(422, code, message, details),
   unauthorized: (code = 'AUTH_REQUIRED', message = 'Требуется авторизация') => new AppError(401, code, message),
   forbidden: (code = 'ACCESS_DENIED', message = 'Недостаточно прав') => new AppError(403, code, message),
   payloadTooLarge: () => new AppError(413, 'PAYLOAD_TOO_LARGE', 'Слишком большой запрос'),

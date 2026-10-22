@@ -677,16 +677,28 @@ paths:
                         required: [text, clientMessageId],
                         properties:
                           {
-                            text: { type: string, minLength: 1, maxLength: 500 },
+                            text:
+                              {
+                                type: string,
+                                minLength: 1,
+                                maxLength: 120,
+                                description: Только имя одного человека; допустимы до четырёх частей,
+                                дефис и апостроф,
+                              },
                             clientMessageId: { type: string, format: uuid },
                           },
                       },
-                    example: { text: Помолимся вместе, clientMessageId: 9b5c4a63-1f4a-4c85-8700-ffcbcc2a0b70 },
+                    example: { text: Анна Петрова, clientMessageId: 9b5c4a63-1f4a-4c85-8700-ffcbcc2a0b70 },
                   },
               },
           },
         responses:
-          { '201': { $ref: '#/components/responses/Success' }, '409': { $ref: '#/components/responses/Error' } },
+          {
+            '201': { $ref: '#/components/responses/Success' },
+            '409': { $ref: '#/components/responses/Error' },
+            '422': { $ref: '#/components/responses/Error' },
+            '503': { $ref: '#/components/responses/Error' },
+          },
       }
   /sessions/{sessionId}/speaker-requests:
     post:

@@ -99,6 +99,7 @@ test('production validation requires RSA service auth and monitoring credentials
     IDENTITY_BASE_URL: 'http://identity:3000',
     CONTENT_BASE_URL: 'http://content:3002',
     COMMUNITY_BASE_URL: 'http://community:3001',
+    NAME_VALIDATOR_BASE_URL: 'http://name-validator:8080',
     PRAYER_COMMUNITY_ONLY_MODE: 'true',
     MEDIA_BASE_URL: 'https://media.molitvavoina.ru',
     MEDIA_API_PASSWORD: 'media-api-password',

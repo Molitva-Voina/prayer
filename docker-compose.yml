@@ -87,6 +87,25 @@ services:
       prayer-db:
         condition: service_healthy
 
+  name-validator:
+    <<: *service-defaults
+    build: ./name-validator
+    image: molitva-name-validator:local
+    environment:
+      PORT: 8080
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
   prayer:
     <<: *service-defaults
     image: molitva-prayer:local
@@ -109,6 +128,8 @@ services:
       METRICS_BEARER_TOKEN: '${METRICS_BEARER_TOKEN:-}'
       CONTENT_BASE_URL: ${CONTENT_BASE_URL:-http://content:3002}
       COMMUNITY_BASE_URL: ${COMMUNITY_BASE_URL:-http://community:3001}
+      NAME_VALIDATOR_BASE_URL: ${NAME_VALIDATOR_BASE_URL:-http://name-validator:8080}
+      NAME_VALIDATOR_TIMEOUT_MS: ${NAME_VALIDATOR_TIMEOUT_MS:-750}
       PRAYER_COMMUNITY_ONLY_MODE: ${PRAYER_COMMUNITY_ONLY_MODE:-false}
       CONTENT_SERVICE_TOKEN: '${CONTENT_SERVICE_TOKEN:-}'
       CONTENT_SERVICE_AUDIENCE: ${CONTENT_SERVICE_AUDIENCE:-content-internal}
@@ -143,6 +164,8 @@ services:
         condition: service_completed_successfully
       prayer-minio-init:
         condition: service_completed_successfully
+      name-validator:
+        condition: service_healthy
     healthcheck:
       test:
         [
@@ -178,6 +201,8 @@ services:
       METRICS_BEARER_TOKEN: '${METRICS_BEARER_TOKEN:-}'
       CONTENT_BASE_URL: ${CONTENT_BASE_URL:-http://content:3002}
       COMMUNITY_BASE_URL: ${COMMUNITY_BASE_URL:-http://community:3001}
+      NAME_VALIDATOR_BASE_URL: ${NAME_VALIDATOR_BASE_URL:-http://name-validator:8080}
+      NAME_VALIDATOR_TIMEOUT_MS: ${NAME_VALIDATOR_TIMEOUT_MS:-750}
       PRAYER_COMMUNITY_ONLY_MODE: ${PRAYER_COMMUNITY_ONLY_MODE:-false}
       CONTENT_SERVICE_TOKEN: '${CONTENT_SERVICE_TOKEN:-}'
       CONTENT_SERVICE_AUDIENCE: ${CONTENT_SERVICE_AUDIENCE:-content-internal}

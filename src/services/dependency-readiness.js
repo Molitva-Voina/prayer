@@ -54,6 +54,7 @@ async function checkReadiness() {
     content,
     media,
     notifications,
+    nameValidator,
     objectStorage,
   ] = await Promise.all([
     databaseReady(),
@@ -80,6 +81,7 @@ async function checkReadiness() {
         settings.integrations.notificationsToken,
       ),
     ),
+    httpReady(settings.integrations.nameValidatorBaseUrl),
     storage.health(),
   ]);
   return Object.fromEntries(
@@ -94,6 +96,7 @@ async function checkReadiness() {
       content,
       media,
       notifications,
+      nameValidator,
       objectStorage,
     }).map(([name, ready]) => [name, { ready }]),
   );

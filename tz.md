@@ -170,7 +170,7 @@ Identity возвращает проверенные `userId`, статус ак
 | GET `/sessions/:sessionId/approval` | Host/проверяющий | Текущее решение, revision, requestNumber, срок, причина |
 | POST `/sessions/:sessionId/approval/submit` | Host | `expectedRevision`, `assignedToUserId` при выборе; scheduled → pending-решение; повтор pending того же раунда не продлевает срок |
 | GET `/sessions/:sessionId/messages` | Допущенный читатель | afterId/beforeId, limit; только опубликованные сообщения |
-| POST `/sessions/:sessionId/messages` | Active-участник live | `{text, clientMessageId}`; 1–500 Unicode-символов после trim, сервер определяет автора |
+| POST `/sessions/:sessionId/messages` | Active-участник live | `{text, clientMessageId}`; только имя одного человека (до четырёх частей и 120 Unicode-символов), сервер проверяет формат и распознаёт имя через Natasha, затем определяет автора |
 | POST `/sessions/:sessionId/speaker-requests` | Active-listener live | Одна pending-заявка на участника; повтор возвращает существующую |
 | GET `/sessions/:sessionId/speaker-requests/mine` | Участник | Собственная история и текущая заявка |
 | POST `/sessions/:sessionId/speaker-requests/:requestId/cancel` | Автор заявки | Только pending → cancelled |
@@ -181,7 +181,7 @@ Identity возвращает проверенные `userId`, статус ак
 | GET `/sessions/:sessionId/media-jobs/:jobId/transcription` | Допущенный читатель | Для succeeded transcription — текст результата; учитывать доступ к записи |
 | GET `/sessions/:sessionId/events` | Допущенный пользователь | SSE-поток событий сессии, без передачи аудио |
 
-`clientMessageId` уникален в пределах сессии/автора по текущему ограничению БД. Повтор с тем же текстом возвращает прежнее сообщение, с другим — 409; скрытое/удалённое сообщение повтор не публикует заново. Редактирование текста отправленного сообщения и редактирование транскрибации отложены: текущая модель не хранит версии редакций.
+`clientMessageId` уникален в пределах сессии/автора по текущему ограничению БД. Повтор с тем же текстом возвращает прежнее сообщение, с другим — 409; скрытое/удалённое сообщение повтор не публикует заново. Клиентская проверка нужна для мгновенной обратной связи, но не является границей безопасности: окончательное решение принимает Prayer, вызывая внутренний постоянно запущенный name-validator до записи в БД. При недоступности валидатора отправка закрывается с 503. Редактирование текста отправленного сообщения и редактирование транскрибации отложены: текущая модель не хранит версии редакций.
 
 ## 8. Модераторские и административные endpoints
 

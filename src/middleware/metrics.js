@@ -54,9 +54,16 @@ function recordDatabaseError() {
   state.databaseErrors += 1;
 }
 function recordDependencyError(dependency = 'unknown') {
-  const safe = ['identity', 'content', 'media', 'notifications', 'storage', 'event_bus', 'guest_challenge'].includes(
-    dependency,
-  )
+  const safe = [
+    'identity',
+    'content',
+    'media',
+    'notifications',
+    'storage',
+    'event_bus',
+    'guest_challenge',
+    'name_validator',
+  ].includes(dependency)
     ? dependency
     : 'unknown';
   state.dependencyErrors.set(safe, (state.dependencyErrors.get(safe) ?? 0) + 1);
@@ -104,6 +111,7 @@ function renderHttpMetrics() {
     'storage',
     'event_bus',
     'guest_challenge',
+    'name_validator',
   ]) {
     lines.push(
       `prayer_dependency_errors_total{dependency="${dependency}"} ${state.dependencyErrors.get(dependency) ?? 0}`,

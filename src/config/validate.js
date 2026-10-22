@@ -72,6 +72,7 @@ function validateConfiguration() {
       ['METRICS_BEARER_TOKEN', settings.metrics.bearerToken],
       ['CONTENT_BASE_URL', settings.integrations.contentBaseUrl],
       ['COMMUNITY_BASE_URL', settings.integrations.communityBaseUrl],
+      ['NAME_VALIDATOR_BASE_URL', settings.integrations.nameValidatorBaseUrl],
       ['MEDIA_BASE_URL', settings.integrations.mediaBaseUrl],
       ['MEDIA_API_PASSWORD', settings.integrations.mediaApiPassword],
       ['MEDIA_CREDENTIAL_SECRET', settings.integrations.mediaCredentialSecret],
@@ -133,6 +134,7 @@ function validateConfiguration() {
     deploymentUrl('IDENTITY_BASE_URL', settings.auth.identityBaseUrl);
     deploymentUrl('CONTENT_BASE_URL', settings.integrations.contentBaseUrl);
     deploymentUrl('COMMUNITY_BASE_URL', settings.integrations.communityBaseUrl);
+    deploymentUrl('NAME_VALIDATOR_BASE_URL', settings.integrations.nameValidatorBaseUrl);
     deploymentUrl('MEDIA_BASE_URL', settings.integrations.mediaBaseUrl, { publicUrl: true });
     if (settings.integrations.mediaPublicBaseUrl) {
       deploymentUrl('MEDIA_PUBLIC_BASE_URL', settings.integrations.mediaPublicBaseUrl, { publicUrl: true });
