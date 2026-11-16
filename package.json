@@ -8,7 +8,7 @@
     "dev": "node --watch index.js",
     "worker": "node worker.js",
     "format": "prettier --write \"*.js\" \"*.json\" \"*.yaml\" \"*.md\" \"src/**/*.js\" \"tests/**/*.js\" \"scripts/**/*.js\" \"ops/**/*.{md,yaml}\"",
-    "format:check": "prettier --check \"*.js\" \"*.json\" \"*.yaml\" \"*.md\" \"src/**/*.js\" \"tests/**/*.js\" \"scripts/**/*.js\" \"ops/**/*.{md,yaml}\"",
+    "format:check": "prettier --check \"*.js\" \"*.json\" \"*.yaml\" \"*.md\" \"src/**/*.{js,mjs}\" \"tests/**/*.js\" \"scripts/**/*.js\" \"ops/**/*.{md,yaml}\"",
     "lint": "eslint .",
     "test": "node --test --test-concurrency=1 tests/*.test.js tests/contracts/*.test.js",
     "test:integration": "node scripts/run-integration-tests.js",

@@ -4,16 +4,14 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 
+const loadLegacyTables = async () =>
+  JSON.parse(await fs.readFile(path.join(__dirname, 'fixtures/legacy-prayer.json'), 'utf8'));
+
 test('all 26 legacy PHP sessions and both historical chats commit under the migrated PostgreSQL constraints', async () => {
-  const [{ parseDump }, { buildLegacyMessageImportPath, normalizeLegacyApproval, normalizeLegacySession }] =
-    await Promise.all([import('../../parity/src/sql-dump.js'), import('../../parity/src/legacy-prayer.js')]);
-  const dump = parseDump(await fs.readFile(path.join(__dirname, '../../../SQL/dump.sql'), 'utf8'), [
-    'translations',
-    'translations_blessed',
-    'translations_chats',
-    'prayers_texts',
-    'prayers_category',
-  ]);
+  const { buildLegacyMessageImportPath, normalizeLegacyApproval, normalizeLegacySession } = await import(
+    '../src/services/legacy-prayer-normalization.mjs'
+  );
+  const dump = await loadLegacyTables();
   const prayers = new Map(dump.prayers_texts.map((row) => [Number(row.id), row]));
   const categories = new Map(dump.prayers_category.map((row) => [Number(row.id), row]));
   const blessings = new Map(dump.translations_blessed.map((row) => [Number(row.translation_id), row]));
@@ -141,19 +139,8 @@ test('all 26 legacy PHP sessions and both historical chats commit under the migr
 });
 
 test('the production parity importer commits both chats without a finished-to-live transition', async () => {
-  const [{ parseDump }, { importPrayer }] = await Promise.all([
-    import('../../parity/src/sql-dump.js'),
-    import('../../parity/src/import-prayer.js'),
-  ]);
-  const dump = parseDump(await fs.readFile(path.join(__dirname, '../../../SQL/dump.sql'), 'utf8'), [
-    'translations',
-    'translations_blessed',
-    'translations_chats',
-    'translations_users',
-    'translations_users_likes',
-    'prayers_texts',
-    'prayers_category',
-  ]);
+  const { importPrayer } = await import('../src/services/legacy-prayer-importer.mjs');
+  const dump = await loadLegacyTables();
   const db = new PGlite();
   try {
     const migrationsRoot = path.join(__dirname, '../src/api/models/migrations');
