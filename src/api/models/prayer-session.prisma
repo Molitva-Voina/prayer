@@ -1,6 +1,6 @@
 /// Молитвенные сессии. Автор и ссылки на каталог — внешние scalar IDs без межсервисных FK.
 /// SQL-only partial index: idx_prayer_sessions_catalog: (prayer_text_id IS NOT NULL)
-/// SQL-only partial index: idx_prayer_sessions_discovery: ((deleted_at IS NULL) AND (visibility = ANY (ARRAY['public'::prayer.session_visibility, 'private'::prayer.session_visibility])))
+/// SQL-only partial index: idx_prayer_sessions_discovery: ((deleted_at IS NULL) AND (visibility = 'public'::prayer.session_visibility))
 /// SQL-only partial index: idx_prayer_sessions_sos: ((urgency = 'sos'::prayer.session_urgency) AND (deleted_at IS NULL))
 model PrayerSession {
   id                         BigInt            @id(map: "prayer_sessions_pkey") @default(autoincrement()) @db.BigInt

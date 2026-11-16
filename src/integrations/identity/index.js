@@ -69,12 +69,16 @@ class IdentityAdapter {
             userId: String(row.userId ?? row.id),
             displayName: row.displayName ?? row.profile?.displayName ?? 'Пользователь',
             avatarUrl: row.avatarUrl ?? row.profile?.avatarUrl ?? null,
+            accountType: String(row.accountType ?? row.accountKind ?? '').toLowerCase() || null,
           },
         ]),
       );
     } catch {
       return new Map(
-        ids.map((value) => [String(value), { userId: String(value), displayName: 'Пользователь', avatarUrl: null }]),
+        ids.map((value) => [
+          String(value),
+          { userId: String(value), displayName: 'Пользователь', avatarUrl: null, accountType: null },
+        ]),
       );
     }
   }

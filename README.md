@@ -18,16 +18,15 @@ Base URL зависимостей задаются через `IDENTITY_BASE_URL
 `NOTIFICATIONS_BASE_URL`, а для проверки владельца сообщества — через `COMMUNITY_BASE_URL`. Имена без `_BASE_` временно поддерживаются как deprecated aliases; конфликт значений
 останавливает startup без вывода самих URL.
 
-## Первый запуск: расписание храмовых сообществ
+## Сессии сообществ и legacy-создание
 
-Каждая новая молитвенная сессия первого релиза содержит обязательный строковый `communityId`. Перед созданием Prayer
-передаёт пользовательский Bearer token в Community, проверяет признак `isChurchCommunity` через карточку группы и
-активную роль `OWNER` через `/v1/groups/:groupId/membership`. Сессии можно фильтровать по `communityId`, поэтому страница сообщества получает разовое расписание
-из `SCHEDULED` и текущую молитву из `LIVE`. Повторяющиеся правила пока не поддерживаются: одна запись — одно событие.
+`communityId` необязателен: активный мирянин, clergy или church может создать самостоятельную молитвенную сессию по
+legacy-сценарию. Если `communityId` передан, Prayer проверяет право создания через Community. Сессии можно фильтровать
+по `communityId`, поэтому страница сообщества получает разовое расписание из `SCHEDULED` и текущую молитву из `LIVE`.
 
-`PRAYER_COMMUNITY_ONLY_MODE=true` обязателен в production. Для локальной совместимости со старыми сценариями его
-можно временно оставить `false`. Для привязанных к сообществу сессий глобальное `prayer.sessions.manage` не заменяет
-проверку владельца в пользовательских маршрутах.
+`PRAYER_COMMUNITY_ONLY_MODE=true` оставлен только как временный feature flag для изолированных окружений. Для
+legacy-паритета production использует `false`. Для привязанных к сообществу сессий глобальное
+`prayer.sessions.manage` не заменяет проверку владельца в пользовательских маршрутах.
 
 Для исходящих вызовов Identity, Content и Notifications Prayer выпускает короткоживущие endpoint-scoped RS256
 service JWT. Настройте
@@ -37,6 +36,8 @@ service JWT. Настройте
 `MEDIA_API_PASSWORD`, `MEDIA_PUBLIC_BASE_URL` и отдельный `MEDIA_CREDENTIAL_SECRET` для AES-GCM шифрования
 выданных PIN/TURN credentials. `BackendAPIURL` медиасервера должен указывать на
 `https://api.molitvavoina.ru/internal/v1/media/record`, а `BackendAPIPass` совпадать с `MEDIA_CALLBACK_SECRET`.
+Повторно доступный PHP invite-token хранится только в AES-GCM виде; для него используется отдельный
+`PRAYER_INVITATION_ENCRYPTION_KEY` длиной не менее 32 символов.
 После callback о готовой записи Prayer транзакционно публикует `prayer.transcription.requested.v1` через outbox.
 Transcriber читает выделенную очередь и возвращает `transcriber.transcription.succeeded.v1` либо
 `transcriber.transcription.failed.v1`; Prayer сохраняет результат через идемпотентный inbox. Старый

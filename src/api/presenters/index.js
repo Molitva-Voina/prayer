@@ -14,16 +14,28 @@ const base = (session) => ({
   plannedEndAt: session.plannedEndAt,
   startedAt: session.startedAt,
   endedAt: session.endedAt,
-  createdByUserId: String(session.createdByUserId),
+  owner: { userId: String(session.createdByUserId) },
+  ownerUserId: String(session.createdByUserId),
   createdAt: session.createdAt,
   updatedAt: session.updatedAt,
 });
 function sessionCard(session, { privateSummary = false } = {}) {
+  const guestOnlineCount = session._count?.guestConnections ?? session.guestOnlineCount ?? 0;
+  const memberOnlineCount = session.memberOnlineCount ?? 0;
   return {
     ...base(session),
     prayerTextId: session.prayerTextId ? String(session.prayerTextId) : null,
+    prayerCategoryId: session.prayerCategoryId ? String(session.prayerCategoryId) : null,
+    prayer: {
+      name: session.prayerNameSnapshot,
+      text: session.prayerTextSnapshot,
+      categoryName: session.prayerCategoryNameSnapshot,
+    },
     isPrivate: session.visibility !== 'PUBLIC',
     interestCount: session._count?.likes ?? session.interestCount ?? 0,
+    guestOnlineCount,
+    memberOnlineCount,
+    onlineCount: guestOnlineCount + memberOnlineCount,
     ...(privateSummary ? {} : { description: session.description }),
   };
 }
@@ -69,8 +81,12 @@ function sessionDetail(session, auth) {
   };
 }
 function publicSessionCard(session) {
+  const guestOnlineCount = session._count?.guestConnections ?? session.guestOnlineCount ?? 0;
+  const memberOnlineCount = session.memberOnlineCount ?? 0;
   return {
     id: String(session.id),
+    owner: { userId: String(session.createdByUserId) },
+    ownerUserId: String(session.createdByUserId),
     communityId: session.communityId ? String(session.communityId) : null,
     name: session.name,
     description: session.description,
@@ -80,12 +96,20 @@ function publicSessionCard(session) {
     status: lower(session.status),
     coverAssetId: session.coverAssetId ? String(session.coverAssetId) : null,
     prayerTextId: session.prayerTextId ? String(session.prayerTextId) : null,
+    prayerCategoryId: session.prayerCategoryId ? String(session.prayerCategoryId) : null,
+    prayer: {
+      name: session.prayerNameSnapshot,
+      text: session.prayerTextSnapshot,
+      categoryName: session.prayerCategoryNameSnapshot,
+    },
     plannedAt: session.plannedAt,
     plannedEndAt: session.plannedEndAt,
     startedAt: session.startedAt,
     endedAt: session.endedAt,
     interestCount: session._count?.likes ?? session.interestCount ?? 0,
-    guestOnlineCount: session._count?.guestConnections ?? session.guestOnlineCount ?? 0,
+    guestOnlineCount,
+    memberOnlineCount,
+    onlineCount: guestOnlineCount + memberOnlineCount,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
   };
@@ -119,9 +143,14 @@ function approval(value) {
 function member(value, online = false, profile = null, includeBan = false) {
   return {
     userId: String(value.userId),
+    owner: value.role === 'HOST',
+    name: profile?.displayName ?? 'Пользователь',
+    accountType: profile?.accountType ?? null,
     role: lower(value.role),
     voiceRole: lower(value.voiceRole),
     status: lower(value.status),
+    banned: value.status === 'BANNED',
+    canSpeak: value.status === 'ACTIVE' && value.voiceRole === 'SPEAKER',
     online,
     joinedAt: value.joinedAt,
     profile,

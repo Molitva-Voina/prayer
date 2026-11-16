@@ -98,6 +98,18 @@ test(
       const repeat = await services[1].createConnection(String(live.id), issued[firstIndex].guestToken);
       assert.equal(repeat.status, 200);
       assert.equal(repeat.data.connectionId, first.connectionId);
+      const admissionBeforeHeartbeat = await prisma.guestAdmission.findFirst({
+        where: { sessionId: live.id, connections: { some: { id: first.connectionId } } },
+      });
+      await prisma.guestAdmission.update({
+        where: { id: admissionBeforeHeartbeat.id },
+        data: { expiresAt: new Date(Date.now() + 60_000) },
+      });
+      await services[0].heartbeat(String(live.id), first.connectionId, issued[firstIndex].guestToken, {});
+      const renewedAdmission = await prisma.guestAdmission.findUnique({
+        where: { id: admissionBeforeHeartbeat.id },
+      });
+      assert.ok(renewedAdmission.expiresAt.getTime() > Date.now() + 55 * 60 * 1000);
       await services[0].closeConnection(String(live.id), first.connectionId, issued[firstIndex].guestToken);
       const replacement = await services[1].createConnection(String(live.id), issued[rejectedIndex].guestToken);
       assert.equal(replacement.status, 201);

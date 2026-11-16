@@ -1,10 +1,12 @@
-/// Пригласительные ссылки. Хранится хеш, не открытый токен.
+/// Пригласительные ссылки. Хранятся hash и, для повторной выдачи владельцу, AES-GCM ciphertext.
 /// SQL-only partial index: idx_prayer_invitations_session: (revoked_at IS NULL)
 model SessionInvitation {
   id              BigInt    @id(map: "session_invitations_pkey") @default(autoincrement()) @db.BigInt
   sessionId       BigInt    @map("session_id") @db.BigInt
   createdByUserId BigInt    @map("created_by_user_id") @db.BigInt
   tokenHash       String    @map("token_hash") @db.VarChar(64)
+  tokenCiphertext String?   @map("token_ciphertext") @db.Text
+  legacyPermanent Boolean   @default(false) @map("legacy_permanent")
   expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
   maxUses         Int?      @map("max_uses") @db.Integer
   useCount        Int       @default(0) @map("use_count") @db.Integer

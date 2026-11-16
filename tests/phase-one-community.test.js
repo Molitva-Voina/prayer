@@ -101,16 +101,17 @@ test('automatic community schedule resolves a weekly window in its own timezone'
   assert.match(occurrences[0].key, /community:17:window:31:start:/);
 });
 
-test('session creation is limited to clergy and church accounts', () => {
+test('session creation supports legacy layperson, clergy and church accounts', () => {
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'clergy', verified: true }));
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'church', verified: true }));
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'clergy', verified: false }));
+  assert.doesNotThrow(() => assertSessionCreator({ accountType: 'layperson', verified: true, permissions: new Set() }));
   assert.doesNotThrow(() =>
     assertSessionCreator({ accountType: 'layperson', permissions: new Set(['prayer.sessions.manage']) }),
   );
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'layperson', permissions: new Set(['*']) }));
   assert.throws(
-    () => assertSessionCreator({ accountType: 'layperson', verified: true, permissions: new Set() }),
+    () => assertSessionCreator({ accountType: 'service', verified: true, permissions: new Set() }),
     (error) => error.statusCode === 403 && error.code === 'SESSION_CREATOR_REQUIRED',
   );
 });

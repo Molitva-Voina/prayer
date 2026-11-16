@@ -26,9 +26,21 @@ paths:
         - {
             name: status,
             in: query,
-            description: Фильтр активных и запланированных эфиров; допускается объединённое значение live,
-            scheduled,
-            schema: { type: string, enum: [live, scheduled, 'live,scheduled'] },
+            description: Фильтр эфиров; значения допускается объединять через запятую,
+            schema:
+              {
+                type: string,
+                enum:
+                  [
+                    live,
+                    scheduled,
+                    finished,
+                    'live,scheduled',
+                    'live,finished',
+                    'scheduled,finished',
+                    'live,scheduled,finished',
+                  ],
+              },
           }
         - { name: visibility, in: query, schema: { $ref: '#/components/schemas/Visibility' } }
         - { name: format, in: query, schema: { $ref: '#/components/schemas/Format' } }
@@ -44,14 +56,20 @@ paths:
         - { name: q, in: query, schema: { type: string, maxLength: 150 } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
-      responses: { '200': { $ref: '#/components/responses/Success' }, '400': { $ref: '#/components/responses/Error' } }
+      responses:
+        { '200': { $ref: '#/components/responses/PublicSessionList' }, '400': { $ref: '#/components/responses/Error' } }
     post:
       tags: [Sessions]
       operationId: createSession
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
       requestBody:
         { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CreateSession' } } } }
-      responses: { '201': { $ref: '#/components/responses/Success' }, '409': { $ref: '#/components/responses/Error' } }
+      responses:
+        {
+          '201': { $ref: '#/components/responses/Session' },
+          '409': { $ref: '#/components/responses/Error' },
+          '422': { $ref: '#/components/responses/Error' },
+        }
   /sessions/mine:
     get:
       tags: [Sessions]
@@ -67,13 +85,21 @@ paths:
         - { $ref: '#/components/parameters/Limit' }
         - { $ref: '#/components/parameters/Cursor' }
       responses: { '200': { $ref: '#/components/responses/Success' } }
+  /sessions/reviewers:
+    get:
+      tags: [Sessions]
+      operationId: listPrayerReviewers
+      description: Список доступных благословляющих для формы создания молитвы.
+      parameters:
+        - { name: q, in: query, schema: { type: string, minLength: 1, maxLength: 150 } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '401': { $ref: '#/components/responses/Error' } }
   /sessions/{sessionId}:
     parameters: [{ $ref: '#/components/parameters/SessionId' }]
     get:
       tags: [Sessions]
       security: [{ bearerAuth: [] }, {}]
       operationId: getSession
-      responses: { '200': { $ref: '#/components/responses/Success' }, '404': { $ref: '#/components/responses/Error' } }
+      responses: { '200': { $ref: '#/components/responses/Session' }, '404': { $ref: '#/components/responses/Error' } }
     patch:
       tags: [Sessions]
       operationId: updateSession
@@ -102,7 +128,7 @@ paths:
                     {
                       type: object,
                       additionalProperties: false,
-                      required: [expectedRevision, plannedAt, plannedEndAt],
+                      required: [expectedRevision, plannedAt],
                       properties:
                         {
                           expectedRevision: { type: integer, minimum: 1 },
@@ -312,7 +338,7 @@ paths:
         tags: [Participation],
         operationId: listInvitations,
         parameters: [{ $ref: '#/components/parameters/SessionId' }],
-        responses: { '200': { $ref: '#/components/responses/Success' } },
+        responses: { '200': { $ref: '#/components/responses/InvitationList' } },
       }
     post:
       tags: [Participation]
@@ -336,7 +362,7 @@ paths:
                 },
             },
         }
-      responses: { '201': { $ref: '#/components/responses/Success' } }
+      responses: { '201': { $ref: '#/components/responses/Invitation' } }
   /sessions/{sessionId}/invitations/{invitationId}:
     delete:
       {
@@ -1436,6 +1462,26 @@ components:
           },
       }
   responses:
+    Invitation:
+      description: Приглашение без token hash или ciphertext
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvitationEnvelope' }
+    InvitationList:
+      description: Приглашения владельца; постоянный PHP invite содержит повторно доступный token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvitationListEnvelope' }
+    PublicSessionList:
+      description: Список безопасных публичных DTO без media credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PublicSessionListEnvelope' }
+    Session:
+      description: Публичная либо доступная авторизованному пользователю сессия без media credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SessionEnvelope' }
     Success:
       {
         description: Success,
@@ -1470,7 +1516,11 @@ components:
   schemas:
     BigIntId: { type: string, pattern: '^[1-9][0-9]*$', example: '9223372036854775807' }
     Reason: { type: string, minLength: 1, maxLength: 2000 }
-    Visibility: { type: string, enum: [public, private, invite_only] }
+    Visibility: { type: string, enum: [public, invite_only] }
+    InputVisibility:
+      type: string
+      enum: [public, invite_only, private]
+      description: private — временный deprecated alias для invite_only и никогда не возвращается
     Format: { type: string, enum: [regular, family] }
     Urgency: { type: string, enum: [normal, sos] }
     SessionStatus: { type: string, enum: [draft, scheduled, live, finished, cancelled] }
@@ -1539,13 +1589,30 @@ components:
     CreateSession:
       type: object
       additionalProperties: false
-      required: [clientRequestKey, communityId, name]
+      required: [clientRequestKey, description]
+      allOf:
+        - oneOf:
+            - required: [plannedAt]
+            - required: [startImmediately]
+              properties: { startImmediately: { const: true } }
+        - oneOf:
+            - required: [prayerTextId]
+              properties: { prayerSource: { const: catalog } }
+            - required: [customPrayerName, customPrayerText]
+              properties: { prayerSource: { const: custom } }
+            - required: [urgency]
+              properties: { urgency: { const: sos } }
+        - oneOf:
+            - required: [name]
+              properties: { urgency: { enum: [normal] } }
+            - required: [urgency]
+              properties: { urgency: { const: sos } }
       properties:
         clientRequestKey: { type: string, format: uuid }
         communityId: { $ref: '#/components/schemas/BigIntId' }
         name: { type: string, minLength: 1, maxLength: 150 }
-        description: { type: string, maxLength: 10000 }
-        visibility: { $ref: '#/components/schemas/Visibility' }
+        description: { type: string, minLength: 1, maxLength: 10000 }
+        visibility: { $ref: '#/components/schemas/InputVisibility' }
         format: { $ref: '#/components/schemas/Format' }
         urgency: { $ref: '#/components/schemas/Urgency' }
         startImmediately:
@@ -1570,8 +1637,8 @@ components:
       properties:
         expectedRevision: { type: integer, minimum: 1 }
         name: { type: string, minLength: 1, maxLength: 150 }
-        description: { type: string, maxLength: 10000 }
-        visibility: { $ref: '#/components/schemas/Visibility' }
+        description: { type: string, minLength: 1, maxLength: 10000 }
+        visibility: { $ref: '#/components/schemas/InputVisibility' }
         format: { $ref: '#/components/schemas/Format' }
         urgency: { $ref: '#/components/schemas/Urgency' }
         prayerSource: { type: string, enum: [catalog, custom, unspecified] }
@@ -1598,6 +1665,156 @@ components:
               properties: { requestId: { type: string, format: uuid }, nextCursor: { type: [string, 'null'] } },
             },
         }
+    SessionOwner:
+      type: object
+      additionalProperties: false
+      required: [userId]
+      properties:
+        userId: { $ref: '#/components/schemas/BigIntId' }
+    PrayerSnapshot:
+      type: object
+      additionalProperties: false
+      required: [name, text, categoryName]
+      properties:
+        name: { type: [string, 'null'] }
+        text: { type: [string, 'null'] }
+        categoryName: { type: [string, 'null'] }
+    PresenceCounters:
+      type: object
+      required: [interestCount, guestOnlineCount, memberOnlineCount, onlineCount]
+      properties:
+        interestCount: { type: integer, minimum: 0 }
+        guestOnlineCount: { type: integer, minimum: 0 }
+        memberOnlineCount:
+          type: integer
+          minimum: 0
+          description: Количество distinct зарегистрированных пользователей, а не устройств
+        onlineCount: { type: integer, minimum: 0 }
+    PublicSession:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          owner,
+          ownerUserId,
+          communityId,
+          name,
+          description,
+          visibility,
+          format,
+          urgency,
+          status,
+          prayer,
+          interestCount,
+          guestOnlineCount,
+          memberOnlineCount,
+          onlineCount,
+          plannedAt,
+          plannedEndAt,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id: { $ref: '#/components/schemas/BigIntId' }
+        owner: { $ref: '#/components/schemas/SessionOwner' }
+        ownerUserId: { $ref: '#/components/schemas/BigIntId' }
+        communityId: { type: [string, 'null'], pattern: '^[1-9][0-9]*$' }
+        name: { type: string }
+        description: { type: string }
+        visibility: { $ref: '#/components/schemas/Visibility' }
+        format: { $ref: '#/components/schemas/Format' }
+        urgency: { $ref: '#/components/schemas/Urgency' }
+        status: { $ref: '#/components/schemas/SessionStatus' }
+        coverAssetId: { type: [string, 'null'], pattern: '^[1-9][0-9]*$' }
+        prayerTextId: { type: [string, 'null'], pattern: '^[1-9][0-9]*$' }
+        prayerCategoryId: { type: [string, 'null'], pattern: '^[1-9][0-9]*$' }
+        prayer: { $ref: '#/components/schemas/PrayerSnapshot' }
+        plannedAt: { type: [string, 'null'], format: date-time }
+        plannedEndAt: { type: [string, 'null'], format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
+        interestCount: { type: integer, minimum: 0 }
+        guestOnlineCount: { type: integer, minimum: 0 }
+        memberOnlineCount: { type: integer, minimum: 0 }
+        onlineCount: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InitialInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, token, expiresAt, maxUses, useCount]
+      properties:
+        id: { $ref: '#/components/schemas/BigIntId' }
+        token:
+          type: string
+          minLength: 20
+          description: Постоянный на время жизни сессии PHP invite-token; повторно доступен владельцу
+        expiresAt: { type: [string, 'null'], format: date-time }
+        maxUses: { type: [integer, 'null'], minimum: 1 }
+        useCount: { type: integer, minimum: 0 }
+    SessionInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, expiresAt, maxUses, useCount, revokedAt, createdAt, legacyPermanent]
+      properties:
+        id: { $ref: '#/components/schemas/BigIntId' }
+        token:
+          type: string
+          minLength: 20
+          description: Возвращается владельцу для постоянного legacy-приглашения и при создании приглашения
+        expiresAt: { type: string, format: date-time }
+        maxUses: { type: [integer, 'null'], minimum: 1 }
+        useCount: { type: integer, minimum: 0 }
+        revokedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        legacyPermanent: { type: boolean }
+    InvitationEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/SessionInvitation' }
+        meta:
+          type: object
+          required: [requestId]
+          properties: { requestId: { type: string, format: uuid } }
+    InvitationListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/SessionInvitation' } }
+        meta:
+          type: object
+          required: [requestId]
+          properties: { requestId: { type: string, format: uuid } }
+    SessionResponse:
+      allOf:
+        - { $ref: '#/components/schemas/PublicSession' }
+        - type: object
+          additionalProperties: true
+          properties:
+            initialInvitation:
+              oneOf: [{ type: 'null' }, { $ref: '#/components/schemas/InitialInvitation' }]
+    PublicSessionListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/PublicSession' } }
+        meta:
+          type: object
+          required: [requestId]
+          properties:
+            requestId: { type: string, format: uuid }
+            nextCursor: { type: [string, 'null'] }
+    SessionEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/SessionResponse' }
+        meta:
+          type: object
+          required: [requestId]
+          properties: { requestId: { type: string, format: uuid } }
     ErrorEnvelope:
       type: object
       required: [error]

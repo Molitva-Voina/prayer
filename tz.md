@@ -126,7 +126,7 @@ Identity возвращает проверенные `userId`, статус ак
 | GET `/sessions/:sessionId` | По видимости | Карточка либо полный DTO: снимок, approval, расписание, me, capabilities, агрегаты, состояние integration без секретов |
 | POST `/sessions` | Пользователь | Данные ниже; создать draft, вернуть ID, ревизию, автоматически созданное решение |
 | PATCH `/sessions/:sessionId` | Host | `expectedRevision` и разрешённые поля; только до старта; вернуть новое содержание и revision |
-| POST `/sessions/:sessionId/schedule` | Host | `expectedRevision`, `plannedAt`, `plannedEndAt`; заполнить расписание и перевести draft в scheduled |
+| POST `/sessions/:sessionId/schedule` | Host | `expectedRevision`, `plannedAt`, необязательный `plannedEndAt`; без окончания backend добавляет 3 часа и переводит draft в scheduled |
 | POST `/sessions/:sessionId/unschedule` | Host | `expectedRevision`; scheduled → draft; при изменении дат сбросить решение |
 | POST `/sessions/:sessionId/start` | Host | `expectedRevision`; approved/waived scheduled; 202 при подготовке комнаты, 200 если уже live; состояние через GET сессии |
 | POST `/sessions/:sessionId/finish` | Host | `reason`; live → finished и outbox stop; повтор вернуть текущее finished |

@@ -8,5 +8,6 @@ test('public session catalog supports an exact prayer text filter', () => {
   const specification = fs.readFileSync(path.resolve(__dirname, '../openapi.yaml'), 'utf8');
   assert.match(service, /query\.prayerTextId[\s\S]+where\.prayerTextId = asId\(query\.prayerTextId, 'prayerTextId'\)/);
   assert.match(specification, /name:\s*prayerTextId,[\s\S]+in:\s*query/);
-  assert.match(specification, /enum:\s*\[live, scheduled, 'live,scheduled'\]/);
+  assert.match(specification, /finished/);
+  assert.match(specification, /'live,scheduled,finished'/);
 });

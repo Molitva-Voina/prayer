@@ -87,11 +87,15 @@ function validateConfiguration() {
       ['RABBITMQ_TLS_CA_FILE', settings.runtime.rabbitMqTlsCaFile],
       ['RABBITMQ_TLS_CERT_FILE', settings.runtime.rabbitMqTlsCertFile],
       ['RABBITMQ_TLS_KEY_FILE', settings.runtime.rabbitMqTlsKeyFile],
+      ['PRAYER_INVITATION_ENCRYPTION_KEY', settings.invitation.encryptionKey],
     ];
     const missing = required.filter(([, value]) => !value).map(([name]) => name);
     if (missing.length) throw new Error(`Missing production configuration: ${missing.join(', ')}`);
     if ([...settings.integrations.mediaCredentialSecret].length < 32) {
       throw new Error('MEDIA_CREDENTIAL_SECRET must contain at least 32 characters');
+    }
+    if ([...settings.invitation.encryptionKey].length < 32) {
+      throw new Error('PRAYER_INVITATION_ENCRYPTION_KEY must contain at least 32 characters');
     }
     if (settings.auth.identityServiceTtlSeconds > 300) {
       throw new Error('SERVICE_JWT_TTL_SECONDS must be <= 300');
@@ -111,9 +115,6 @@ function validateConfiguration() {
     if (settings.runtime.s3BucketPublic) throw new Error('PRAYER_S3_BUCKET_PUBLIC must be false in production');
     if (settings.runtime.legacyDirectAssetUploadEnabled) {
       throw new Error('LEGACY_DIRECT_ASSET_UPLOAD_ENABLED must be false in production');
-    }
-    if (!settings.mvp.communityOnlyMode) {
-      throw new Error('PRAYER_COMMUNITY_ONLY_MODE must be true in production');
     }
     if (!settings.runtime.tlsRejectUnauthorized) {
       throw new Error('PRAYER_TLS_REJECT_UNAUTHORIZED must not be disabled in production');

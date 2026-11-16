@@ -1,6 +1,7 @@
 const {
   ApprovalStatus,
   SessionStatus,
+  SessionUrgency,
   SessionMemberStatus,
   SessionMemberRole,
   SessionVoiceRole,
@@ -20,7 +21,7 @@ const { limit, decodeCursor, encodeCursor } = require('../utils/cursor');
 const presenters = require('../api/presenters');
 const policy = require('../policies/session-policy');
 const { enqueue, realtime } = require('./outbox');
-const { lockSession, assertRevision, assertRequest, enumMap } = require('./prayer-service');
+const { lockSession, assertRevision, assertRequest, enumMap, LEGACY_SESSION_DURATION_MS } = require('./prayer-service');
 const { runIdempotent } = require('./idempotency');
 const { identity } = require('../integrations/identity');
 const { closeGuestConnections } = require('./guest-service');
@@ -35,6 +36,15 @@ function approvalStartsNow(session, currentTime = now()) {
   return (
     session.status === SessionStatus.SCHEDULED && session.plannedAt <= currentTime && currentTime < session.plannedEndAt
   );
+}
+
+function approvedSessionWindow(session, currentTime = now()) {
+  if (session.urgency !== SessionUrgency.SOS || !session.approvalRequired) return session;
+  return {
+    ...session,
+    plannedAt: currentTime,
+    plannedEndAt: new Date(currentTime.getTime() + LEGACY_SESSION_DURATION_MS),
+  };
 }
 
 async function queueMediaAfterApproval(tx, session, requestNumber, currentTime = now()) {
@@ -212,8 +222,19 @@ class ModerationService {
           reason: why,
         },
       });
-      if (decision === 'APPROVED') await queueMediaAfterApproval(tx, session, row.requestNumber);
-      await realtime(tx, session, 'approval.updated');
+      let decidedSession = session;
+      if (decision === 'APPROVED') {
+        const approvedWindow = approvedSessionWindow(session);
+        if (approvedWindow !== session) {
+          decidedSession = await tx.prayerSession.update({
+            where: { id: sessionId },
+            data: { plannedAt: approvedWindow.plannedAt, plannedEndAt: approvedWindow.plannedEndAt },
+            include,
+          });
+        }
+        await queueMediaAfterApproval(tx, decidedSession, row.requestNumber);
+      }
+      await realtime(tx, decidedSession, 'approval.updated');
       return presenters.approval(row);
     });
   }
@@ -760,4 +781,5 @@ module.exports = {
   moderationService: new ModerationService(),
   approvalStartsNow,
   queueMediaAfterApproval,
+  approvedSessionWindow,
 };

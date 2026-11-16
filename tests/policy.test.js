@@ -7,6 +7,10 @@ const {
   approvalWaivedForCreator,
   approvalRequiredForSession,
   mayUseCustomPrayerText,
+  assertSessionCreator,
+  assertLegacySessionType,
+  LEGACY_SESSION_DURATION_MS,
+  normalizeSessionBody,
 } = require('../src/services/prayer-service');
 
 const auth = (userId, permissions = []) => ({ userId: String(userId), permissions: new Set(permissions) });
@@ -62,16 +66,17 @@ test('wildcard permission grants global Prayer permissions', () => {
   assert.equal(policy.mayRead(session('PRIVATE'), administrator), true);
 });
 
-test('community prayer creators may provide their own prayer text', () => {
+test('every active legacy account may provide its own prayer text', () => {
   assert.equal(mayUseCustomPrayerText(auth(9), true), true);
   assert.equal(mayUseCustomPrayerText(auth(9, ['prayer.custom_text.use'])), true);
-  assert.equal(mayUseCustomPrayerText(auth(9)), false);
+  assert.equal(mayUseCustomPrayerText({ ...auth(9), accountType: 'layperson' }), true);
+  assert.equal(mayUseCustomPrayerText({ ...auth(9), accountType: 'service' }), false);
 });
 
 test('verified clergy and church creators do not need a separate blessing', () => {
   assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'church', verified: false }, null, 'REGULAR'), true);
   assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'church', verified: true }, null, 'REGULAR'), false);
-  assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'clergy', verified: true }, 12n, 'REGULAR'), false);
+  assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'clergy', verified: true }, 12n, 'REGULAR'), true);
   assert.equal(
     explicitApprovalRequired({ ...auth(9), accountType: 'layperson', verified: true }, 12n, 'REGULAR'),
     true,
@@ -88,6 +93,35 @@ test('verified clergy and church creators do not need a separate blessing', () =
     ),
     true,
   );
+});
+
+test('legacy creators and session type matrix are enforced', () => {
+  assert.doesNotThrow(() => assertSessionCreator({ ...auth(9), accountType: 'layperson' }));
+  assert.doesNotThrow(() => assertLegacySessionType('FAMILY', 'NORMAL', 'INVITE_ONLY'));
+  assert.doesNotThrow(() => assertLegacySessionType('REGULAR', 'SOS', 'PUBLIC'));
+  assert.doesNotThrow(() => assertLegacySessionType('REGULAR', 'NORMAL', 'PUBLIC'));
+  assert.doesNotThrow(() => assertLegacySessionType('REGULAR', 'NORMAL', 'INVITE_ONLY'));
+  assert.throws(() => assertLegacySessionType('FAMILY', 'SOS', 'INVITE_ONLY'));
+  assert.throws(() => assertLegacySessionType('FAMILY', 'NORMAL', 'PUBLIC'));
+  assert.throws(() => assertLegacySessionType('REGULAR', 'SOS', 'INVITE_ONLY'));
+});
+
+test('legacy schedule derives a three-hour end and private is an invite-only alias', () => {
+  const plannedAt = new Date('2026-11-14T09:00:00.000Z');
+  const normalized = normalizeSessionBody({
+    name: 'Молитва',
+    description: 'Описание',
+    visibility: 'private',
+    plannedAt: plannedAt.toISOString(),
+  });
+  assert.equal(normalized.visibility, 'INVITE_ONLY');
+  assert.equal(normalized.plannedEndAt.getTime() - normalized.plannedAt.getTime(), LEGACY_SESSION_DURATION_MS);
+  assert.equal(LEGACY_SESSION_DURATION_MS, 3 * 60 * 60 * 1000);
+});
+
+test('presence projection counts distinct registered users', () => {
+  const source = require('node:fs').readFileSync(require.resolve('../src/services/presence-service'), 'utf8');
+  assert.match(source, /COUNT\(DISTINCT user_id\)/);
 });
 
 test('session deletion is available to the author and global Prayer moderators', () => {
@@ -126,11 +160,27 @@ test('anonymous presenter is an explicit whitelist without internal or personal 
     plannedEndAt: new Date(),
     startedAt: null,
     endedAt: null,
+    memberOnlineCount: 2,
     _count: { likes: 2, guestConnections: 1 },
   });
   assert.equal(dto.guestOnlineCount, 1);
+  assert.equal(dto.memberOnlineCount, 2);
+  assert.equal(dto.onlineCount, 3);
   assert.equal(dto.prayerTextId, '11');
   for (const field of ['createdByUserId', 'contentRevision', 'approval', 'integration', 'me', 'recordingRequested']) {
     assert.equal(Object.hasOwn(dto, field), false, field);
   }
+});
+
+test('member presenter contains legacy owner, account type, ban and speak capabilities', () => {
+  const dto = presenters.member(
+    { userId: 7n, role: 'HOST', voiceRole: 'SPEAKER', status: 'ACTIVE', joinedAt: new Date() },
+    true,
+    { displayName: 'Отец Алексий', accountType: 'clergy', avatarUrl: null },
+  );
+  assert.equal(dto.owner, true);
+  assert.equal(dto.name, 'Отец Алексий');
+  assert.equal(dto.accountType, 'clergy');
+  assert.equal(dto.banned, false);
+  assert.equal(dto.canSpeak, true);
 });

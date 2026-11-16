@@ -104,6 +104,7 @@ test('production validation requires RSA service auth and monitoring credentials
     MEDIA_BASE_URL: 'https://media.molitvavoina.ru',
     MEDIA_API_PASSWORD: 'media-api-password',
     MEDIA_CREDENTIAL_SECRET: 'media-credential-encryption-secret-1234',
+    PRAYER_INVITATION_ENCRYPTION_KEY: 'prayer-invitation-encryption-secret-1234',
     NOTIFICATIONS_BASE_URL: 'http://notifications:3005',
     NOTIFICATIONS_SERVICE_TOKEN: 'notifications-token',
     MEDIA_CALLBACK_SECRET: 'media-callback',

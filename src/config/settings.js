@@ -95,6 +95,11 @@ module.exports = {
   metrics: {
     bearerToken: process.env.METRICS_BEARER_TOKEN ?? '',
   },
+  invitation: {
+    encryptionKey:
+      process.env.PRAYER_INVITATION_ENCRYPTION_KEY ??
+      ((process.env.NODE_ENV ?? 'development') === 'production' ? '' : 'local-prayer-invitation-key'),
+  },
   integrations: {
     timeoutMs: int(process.env.EXTERNAL_TIMEOUT_MS, 5000, 100),
     nameValidatorBaseUrl: process.env.NAME_VALIDATOR_BASE_URL ?? '',
@@ -118,7 +123,7 @@ module.exports = {
     guestChallengeToken: process.env.GUEST_CHALLENGE_SERVICE_TOKEN ?? '',
   },
   mvp: {
-    communityOnlyMode: bool(process.env.PRAYER_COMMUNITY_ONLY_MODE, process.env.NODE_ENV === 'production'),
+    communityOnlyMode: bool(process.env.PRAYER_COMMUNITY_ONLY_MODE, false),
   },
   callbacks: {
     mediaSecret: process.env.MEDIA_CALLBACK_SECRET ?? '',

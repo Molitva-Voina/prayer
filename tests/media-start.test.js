@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 
 const { OutboxWorker } = require('../src/workers/outbox-worker');
 const { autoStartScheduled } = require('../src/workers/schedulers');
-const { queueMediaAfterApproval } = require('../src/services/moderation-service');
-const { shouldPrepareImmediately } = require('../src/services/prayer-service');
+const { queueMediaAfterApproval, approvedSessionWindow } = require('../src/services/moderation-service');
+const { shouldPrepareImmediately, LEGACY_SESSION_DURATION_MS } = require('../src/services/prayer-service');
 
 const startedSession = () => {
   const plannedAt = new Date(Date.now() - 60_000);
@@ -164,6 +164,21 @@ test('immediate creation waits for a required approval before preparing media', 
   assert.equal(shouldPrepareImmediately(true, true), false);
   assert.equal(shouldPrepareImmediately(true, false), true);
   assert.equal(shouldPrepareImmediately(false, false), false);
+});
+
+test('approval restarts an SOS moderation request in a fresh three-hour window', () => {
+  const approvedAt = new Date('2026-11-14T12:00:00.000Z');
+  const pending = {
+    urgency: 'SOS',
+    approvalRequired: true,
+    plannedAt: new Date('2029-11-14T12:00:00.000Z'),
+    plannedEndAt: new Date('2029-11-14T15:00:00.000Z'),
+  };
+  const approved = approvedSessionWindow(pending, approvedAt);
+
+  assert.equal(approved.plannedAt, approvedAt);
+  assert.equal(approved.plannedEndAt.getTime() - approved.plannedAt.getTime(), LEGACY_SESSION_DURATION_MS);
+  assert.equal(approvedSessionWindow({ ...pending, urgency: 'NORMAL' }, approvedAt).plannedAt, pending.plannedAt);
 });
 
 test('approval queues media preparation for an in-window regular session', async () => {

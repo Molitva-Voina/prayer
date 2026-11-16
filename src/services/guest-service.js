@@ -11,6 +11,7 @@ const guestMetrics = require('../middleware/guest-metrics');
 
 const now = () => new Date();
 const cutoff = () => new Date(Date.now() - settings.runtime.presenceTtlSeconds * 1000);
+const slidingAdmissionExpiry = () => new Date(Date.now() + settings.runtime.guestAdmissionTtlSeconds * 1000);
 
 async function recordGuestExpiration(tx) {
   await tx.$executeRaw`INSERT INTO prayer.metric_counters (name, value)
@@ -91,7 +92,7 @@ class GuestService {
         throw errors.conflict('GUEST_ACCESS_NOT_REQUIRED', 'Используйте подключение зарегистрированного участника');
       const sessionId = v.id(sessionIdValue, 'sessionId');
       const guestToken = randomToken();
-      const expiresAt = new Date(Date.now() + settings.runtime.guestAdmissionTtlSeconds * 1000);
+      const expiresAt = slidingAdmissionExpiry();
       await prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${sessionId} FOR UPDATE`;
         if (!rows.length) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
@@ -219,7 +220,13 @@ class GuestService {
         return { guestError: errors.conflict('GUEST_CONNECTION_EXPIRED', 'Гостевое соединение истекло') };
       }
       const result = await work(tx, connection, currentAdmission, session);
-      await tx.guestAdmission.update({ where: { id: admission.id }, data: { lastUsedAt: now() } });
+      // A live session may legitimately last longer than the initial admission TTL.
+      // Every successful guest operation renews the admission, while the session
+      // status and heartbeat timeout remain the authoritative access boundaries.
+      await tx.guestAdmission.update({
+        where: { id: admission.id },
+        data: { lastUsedAt: now(), expiresAt: slidingAdmissionExpiry() },
+      });
       return result;
     });
     if (outcome?.guestError) throw outcome.guestError;

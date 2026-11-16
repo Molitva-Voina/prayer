@@ -2,8 +2,8 @@ const { prisma } = require('../api/models');
 const { errors } = require('../errors/app-error');
 const policy = require('../policies/session-policy');
 const v = require('../utils/validation');
-const settings = require('../config/settings');
 const presenters = require('../api/presenters');
+const { activePresenceSince, presenceForSession } = require('../services/presence-service');
 const clients = new Set();
 
 function write(res, event) {
@@ -12,7 +12,7 @@ function write(res, event) {
 async function publicProjection(row, sessionId) {
   const payload = row.payload ?? {};
   if (['session.updated', 'session.started', 'session.finished'].includes(payload.type)) {
-    const activeSince = new Date(Date.now() - settings.runtime.presenceTtlSeconds * 1000);
+    const activeSince = activePresenceSince();
     const session = await prisma.prayerSession.findUnique({
       where: { id: sessionId },
       include: {
@@ -24,7 +24,9 @@ async function publicProjection(row, sessionId) {
         },
       },
     });
-    return session ? { type: payload.type, data: presenters.publicSessionDetail(session) } : null;
+    if (!session) return null;
+    const presence = await presenceForSession(sessionId, prisma, activeSince);
+    return { type: payload.type, data: presenters.publicSessionDetail({ ...session, ...presence }) };
   }
   if (payload.type === 'message.created') {
     const messageId = payload.data?.messageId;
@@ -46,14 +48,10 @@ async function publicProjection(row, sessionId) {
     return { type: 'message.hidden', data: { messageId: String(payload.data.messageId) } };
   }
   if (['presence.changed', 'member.updated', 'access.revoked'].includes(payload.type)) {
-    const activeSince = new Date(Date.now() - settings.runtime.presenceTtlSeconds * 1000);
-    const [memberOnlineCount, guestOnlineCount] = await Promise.all([
-      prisma.sessionConnection.count({ where: { sessionId, disconnectedAt: null, lastSeenAt: { gte: activeSince } } }),
-      prisma.guestConnection.count({ where: { sessionId, disconnectedAt: null, lastSeenAt: { gte: activeSince } } }),
-    ]);
+    const { memberOnlineCount, guestOnlineCount, onlineCount } = await presenceForSession(sessionId);
     return {
       type: 'presence.changed',
-      data: { memberOnlineCount, guestOnlineCount, onlineCount: memberOnlineCount + guestOnlineCount },
+      data: { memberOnlineCount, guestOnlineCount, onlineCount },
     };
   }
   return null;
@@ -110,9 +108,11 @@ async function subscribe(req, res, next) {
         });
         for (const row of rows) {
           const payload = row.payload ?? {};
-          const projected = req.auth
-            ? { type: payload.type ?? 'session.updated', data: payload.data ?? {} }
-            : await publicProjection(row, sessionId);
+          const projected = ['presence.changed', 'member.updated', 'access.revoked'].includes(payload.type)
+            ? await publicProjection(row, sessionId)
+            : req.auth
+              ? { type: payload.type ?? 'session.updated', data: payload.data ?? {} }
+              : await publicProjection(row, sessionId);
           if (projected)
             write(res, {
               eventId: row.id,

@@ -21,6 +21,7 @@ const { errors } = require('../errors/app-error');
 const v = require('../utils/validation');
 const { encodeCursor, decodeCursor, limit } = require('../utils/cursor');
 const { randomToken, sha256 } = require('../utils/crypto');
+const { encryptInvitationToken, decryptInvitationToken } = require('../utils/invitation-token');
 const presenters = require('../api/presenters');
 const policy = require('../policies/session-policy');
 const { content } = require('../integrations/content');
@@ -32,6 +33,7 @@ const { validatePrayerNameShape } = require('../utils/prayer-name');
 const { enqueue, realtime, enqueueDomainEvent, enqueueStorageDeletion } = require('./outbox');
 const { runIdempotent } = require('./idempotency');
 const { closeGuestConnections } = require('./guest-service');
+const { presenceBySession, presenceForSession } = require('./presence-service');
 
 const enumMap = (value, values, path, optional = false) => {
   const accepted = Object.fromEntries(Object.entries(values).map(([key, val]) => [key.toLowerCase(), val]));
@@ -40,7 +42,8 @@ const enumMap = (value, values, path, optional = false) => {
 };
 const asId = (value, path = 'id') => v.id(value, path);
 const now = () => new Date();
-const INSTANT_SESSION_DURATION_MS = 2 * 60 * 60 * 1000;
+const LEGACY_SESSION_DURATION_MS = 3 * 60 * 60 * 1000;
+const LEGACY_SOS_NAME = 'SOS - срочная трансляция';
 const sessionInclude = { approval: true, integration: true, members: true, _count: { select: { likes: true } } };
 
 const shouldPrepareImmediately = (startImmediately, approvalRequired) => startImmediately && !approvalRequired;
@@ -73,12 +76,39 @@ function page(rows, pageSize, map) {
   const last = kept.at(-1);
   return { data: kept.map(map), nextCursor: more && last ? encodeCursor({ id: String(last.id) }) : null };
 }
-function approvalWaivedForCreator(auth, format) {
+function presentInvitation(row, { revealLegacyToken = false, token } = {}) {
+  const revealed =
+    token ??
+    (revealLegacyToken && row.legacyPermanent && row.tokenCiphertext
+      ? decryptInvitationToken(row.tokenCiphertext)
+      : undefined);
+  return {
+    id: String(row.id),
+    expiresAt: row.expiresAt,
+    maxUses: row.maxUses,
+    useCount: row.useCount,
+    revokedAt: row.revokedAt,
+    createdAt: row.createdAt,
+    legacyPermanent: row.legacyPermanent,
+    ...(revealed ? { token: revealed } : {}),
+  };
+}
+function presentInitialInvitation(row, token = decryptInvitationToken(row.tokenCiphertext)) {
+  return {
+    id: String(row.id),
+    token,
+    expiresAt: row.expiresAt,
+    maxUses: row.maxUses,
+    useCount: row.useCount,
+  };
+}
+function approvalWaivedForCreator(auth, format, assignedToUserId = null) {
+  if (assignedToUserId) return false;
   return format === SessionFormat.FAMILY || Boolean(auth?.verified && ['clergy', 'church'].includes(auth.accountType));
 }
 
-function explicitApprovalRequired(auth, _assignedToUserId, format) {
-  return !approvalWaivedForCreator(auth, format);
+function explicitApprovalRequired(auth, assignedToUserId, format) {
+  return !approvalWaivedForCreator(auth, format, assignedToUserId);
 }
 
 function approvalRequiredForSession(auth, session, assignedToUserId = session.approval?.assignedToUserId) {
@@ -124,8 +154,28 @@ async function requestApproval(tx, session, auth, assignedToUserId) {
 
 function assertSessionCreator(auth) {
   const mayManageSessions = policy.hasPermission(auth, 'prayer.sessions.manage');
-  if (!['clergy', 'church'].includes(auth?.accountType) && !mayManageSessions) {
-    throw errors.forbidden('SESSION_CREATOR_REQUIRED', 'Создавать трансляции могут только священнослужители и храмы');
+  if (!['layperson', 'clergy', 'church'].includes(auth?.accountType) && !mayManageSessions) {
+    throw errors.forbidden('SESSION_CREATOR_REQUIRED', 'Этот тип аккаунта не может создавать трансляции');
+  }
+}
+
+function assertLegacySessionType(format, urgency, visibility) {
+  const valid =
+    (format === SessionFormat.REGULAR && urgency === SessionUrgency.NORMAL) ||
+    (format === SessionFormat.FAMILY &&
+      urgency === SessionUrgency.NORMAL &&
+      visibility === SessionVisibility.INVITE_ONLY) ||
+    (format === SessionFormat.REGULAR && urgency === SessionUrgency.SOS && visibility === SessionVisibility.PUBLIC);
+  if (
+    !valid ||
+    (format === SessionFormat.REGULAR &&
+      urgency === SessionUrgency.NORMAL &&
+      ![SessionVisibility.PUBLIC, SessionVisibility.INVITE_ONLY].includes(visibility))
+  ) {
+    throw errors.badRequest(
+      'VALIDATION_FAILED',
+      'Допустимы только public regular, invite-only regular, invite-only family и public SOS',
+    );
   }
 }
 async function canDeleteSession(session, auth) {
@@ -164,7 +214,11 @@ async function notifyAffected(tx, session, reason) {
     });
 }
 function mayUseCustomPrayerText(auth, communityAuthorized = false) {
-  return communityAuthorized || policy.hasPermission(auth, 'prayer.custom_text.use');
+  return (
+    communityAuthorized ||
+    ['layperson', 'clergy', 'church'].includes(auth?.accountType) ||
+    policy.hasPermission(auth, 'prayer.custom_text.use')
+  );
 }
 
 async function prayerData(body, auth, existing = null, { communityAuthorized = false } = {}) {
@@ -176,15 +230,19 @@ async function prayerData(body, auth, existing = null, { communityAuthorized = f
     if (body.customPrayerName !== undefined || body.customPrayerText !== undefined)
       throw errors.badRequest('VALIDATION_FAILED', 'Собственный текст несовместим с catalog');
     const rawTextId = body.prayerTextId ?? existing?.prayerTextId;
-    if (!rawTextId)
+    if (!rawTextId) {
+      const urgency = body.urgency === undefined ? existing?.urgency : enumMap(body.urgency, SessionUrgency, 'urgency');
+      if (urgency !== SessionUrgency.SOS)
+        throw errors.badRequest('PRAYER_TEXT_REQUIRED', 'Выберите молитву либо укажите собственный текст');
       return {
-        prayerSource: source,
+        prayerSource: PrayerSource.UNSPECIFIED,
         prayerTextId: null,
         prayerCategoryId: null,
         prayerNameSnapshot: null,
         prayerTextSnapshot: null,
         prayerCategoryNameSnapshot: null,
       };
+    }
     const textId = asId(rawTextId, 'prayerTextId');
     return {
       prayerSource: source,
@@ -201,8 +259,8 @@ async function prayerData(body, auth, existing = null, { communityAuthorized = f
       prayerSource: source,
       prayerTextId: null,
       prayerCategoryId: null,
-      prayerNameSnapshot: customName == null ? null : v.string(customName, 'customPrayerName', { min: 1, max: 200 }),
-      prayerTextSnapshot: customText == null ? null : v.string(customText, 'customPrayerText', { min: 1, max: 100000 }),
+      prayerNameSnapshot: v.string(customName, 'customPrayerName', { min: 1, max: 200 }),
+      prayerTextSnapshot: v.string(customText, 'customPrayerText', { min: 1, max: 100000 }),
       prayerCategoryNameSnapshot: null,
     };
   }
@@ -246,10 +304,19 @@ function normalizeSessionBody(body, { patch = false } = {}) {
   if (!patch && body.startImmediately !== undefined) {
     v.boolean(body.startImmediately, 'startImmediately');
   }
-  if (!patch || body.name !== undefined) result.name = v.string(body.name, 'name', { min: 1, max: 150 });
+  if (!patch || body.name !== undefined) {
+    const sosCreate = !patch && String(body.urgency ?? '').toLowerCase() === 'sos';
+    result.name = sosCreate ? LEGACY_SOS_NAME : v.string(body.name, 'name', { min: 1, max: 150 });
+  }
   if (body.description !== undefined)
-    result.description = v.string(body.description, 'description', { max: 10000, trim: false });
-  if (body.visibility !== undefined) result.visibility = enumMap(body.visibility, SessionVisibility, 'visibility');
+    result.description = v.string(body.description, 'description', { min: 1, max: 10000 });
+  else if (!patch) result.description = v.string(body.description, 'description', { min: 1, max: 10000 });
+  if (body.visibility !== undefined) {
+    result.visibility =
+      String(body.visibility).toLowerCase() === 'private'
+        ? SessionVisibility.INVITE_ONLY
+        : enumMap(body.visibility, SessionVisibility, 'visibility');
+  }
   if (body.format !== undefined) result.format = enumMap(body.format, SessionFormat, 'format');
   if (body.urgency !== undefined) result.urgency = enumMap(body.urgency, SessionUrgency, 'urgency');
   if (body.recordingRequested !== undefined)
@@ -264,24 +331,38 @@ function normalizeSessionBody(body, { patch = false } = {}) {
   if (body.plannedEndAt !== undefined) result.plannedEndAt = v.date(body.plannedEndAt, 'plannedEndAt', true);
   const hasPlannedAt = body.plannedAt !== undefined;
   const hasPlannedEndAt = body.plannedEndAt !== undefined;
-  if (
-    hasPlannedAt !== hasPlannedEndAt ||
-    (hasPlannedAt && (body.plannedAt === null) !== (body.plannedEndAt === null))
-  ) {
-    throw errors.badRequest('VALIDATION_FAILED', 'plannedAt и plannedEndAt задаются вместе');
-  }
+  if (!hasPlannedAt && hasPlannedEndAt)
+    throw errors.badRequest('VALIDATION_FAILED', 'plannedEndAt нельзя задать без plannedAt');
+  if (hasPlannedAt && body.plannedAt === null && hasPlannedEndAt && body.plannedEndAt !== null)
+    throw errors.badRequest('VALIDATION_FAILED', 'plannedEndAt должен быть null вместе с plannedAt');
+  if (hasPlannedAt && body.plannedAt === null && !hasPlannedEndAt) result.plannedEndAt = null;
+  if (hasPlannedAt && body.plannedAt !== null && (!hasPlannedEndAt || body.plannedEndAt === null))
+    result.plannedEndAt = new Date(result.plannedAt.getTime() + LEGACY_SESSION_DURATION_MS);
   if (body.coverAssetId !== undefined) result.coverAssetId = asId(body.coverAssetId, 'coverAssetId');
   return result;
 }
 
 class PrayerService {
+  async listReviewers(query, auth) {
+    const q = query.q === undefined ? undefined : v.string(query.q, 'q', { min: 1, max: 150 });
+    const rows = await identity.availableReviewers({ q, page: 1, limit: 100 });
+    return rows
+      .filter((candidate) => String(candidate.id) !== auth.userId)
+      .map((candidate) => ({
+        id: String(candidate.id),
+        accountKind: String(candidate.accountKind || '').toLowerCase(),
+        displayName: candidate.profile?.displayName || 'Священнослужитель',
+        dioceseId: candidate.profile?.dioceseId ? String(candidate.profile.dioceseId) : null,
+      }));
+  }
+
   async listSessions(query, auth) {
     const take = limit(query.limit);
     const cursor = decodeCursor(query.cursor);
     const statuses = query.status
       ? String(query.status)
           .split(',')
-          .map((x) => v.enumeration(x, ['scheduled', 'live'], 'status').toUpperCase())
+          .map((x) => v.enumeration(x, ['scheduled', 'live', 'finished'], 'status').toUpperCase())
       : [SessionStatus.SCHEDULED, SessionStatus.LIVE];
     const visibility = query.visibility ? enumMap(query.visibility, SessionVisibility, 'visibility') : undefined;
     const where = {
@@ -292,7 +373,7 @@ class PrayerService {
         ? { visibility: SessionVisibility.PUBLIC }
         : visibility
           ? { visibility }
-          : { visibility: { in: [SessionVisibility.PUBLIC, SessionVisibility.PRIVATE] } }),
+          : { visibility: SessionVisibility.PUBLIC }),
     };
     if (visibility === SessionVisibility.INVITE_ONLY) {
       if (!auth) return { data: [], nextCursor: null };
@@ -319,24 +400,27 @@ class PrayerService {
     }
     if (cursor?.plannedAt) {
       const point = v.date(cursor.plannedAt, 'cursor');
-      where.AND = [{ OR: [{ plannedAt: { gt: point } }, { plannedAt: point, id: { gt: asId(cursor.id, 'cursor') } }] }];
+      where.AND = [{ OR: [{ plannedAt: { lt: point } }, { plannedAt: point, id: { lt: asId(cursor.id, 'cursor') } }] }];
       delete where.id;
     }
-    const activeSince = new Date(Date.now() - settings.runtime.presenceTtlSeconds * 1000);
     const rows = await prisma.prayerSession.findMany({
       where,
       include: {
         _count: {
           select: {
             likes: true,
-            guestConnections: { where: { disconnectedAt: null, lastSeenAt: { gte: activeSince } } },
           },
         },
       },
-      orderBy: [{ plannedAt: 'asc' }, { id: 'asc' }],
+      orderBy: [{ plannedAt: 'desc' }, { id: 'desc' }],
       take: take + 1,
     });
-    const mapped = rows.map((row) => (auth ? presenters.sessionCard(row) : presenters.publicSessionCard(row)));
+    const presence = await presenceBySession(rows.map((row) => row.id));
+    const withPresence = rows.map((row) => ({
+      ...row,
+      ...presence.get(row.id.toString()),
+    }));
+    const mapped = withPresence.map((row) => (auth ? presenters.sessionCard(row) : presenters.publicSessionCard(row)));
     return {
       data: mapped.slice(0, take),
       nextCursor:
@@ -373,20 +457,12 @@ class PrayerService {
     const row = await prisma.prayerSession.findUnique({ where: { id }, include: sessionInclude });
     if (!row) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
     policy.assertSummary(row, auth);
-    if (!auth) {
-      const guestOnlineCount = await prisma.guestConnection.count({
-        where: {
-          sessionId: id,
-          disconnectedAt: null,
-          lastSeenAt: { gte: new Date(Date.now() - settings.runtime.presenceTtlSeconds * 1000) },
-        },
-      });
-      return presenters.publicSessionDetail({ ...row, guestOnlineCount });
-    }
+    const presence = await presenceForSession(id);
+    if (!auth) return presenters.publicSessionDetail({ ...row, ...presence });
     if (!policy.mayRead(row, auth)) {
-      return presenters.sessionCard(row, { privateSummary: row.visibility === SessionVisibility.PRIVATE });
+      return presenters.sessionCard(row);
     }
-    const detail = presenters.sessionDetail(row, auth);
+    const detail = presenters.sessionDetail({ ...row, ...presence }, auth);
     detail.capabilities.delete = await canDeleteSession(row, auth);
     return detail;
   }
@@ -407,7 +483,10 @@ class PrayerService {
     if (startImmediately) {
       const plannedAt = now();
       parsed.plannedAt = plannedAt;
-      parsed.plannedEndAt = new Date(plannedAt.getTime() + INSTANT_SESSION_DURATION_MS);
+      parsed.plannedEndAt = new Date(plannedAt.getTime() + LEGACY_SESSION_DURATION_MS);
+    }
+    if (!startImmediately && !parsed.plannedAt) {
+      throw errors.badRequest('PLANNED_AT_REQUIRED', 'Укажите plannedAt либо startImmediately=true');
     }
     const scheduledOnCreate = Boolean(parsed.plannedAt && parsed.plannedEndAt);
     if (scheduledOnCreate && parsed.plannedEndAt <= parsed.plannedAt) {
@@ -418,11 +497,15 @@ class PrayerService {
       throw errors.badRequest('VALIDATION_FAILED', 'Idempotency-Key и clientRequestKey должны совпадать');
     const assignedToUserId = body.assignedToUserId ? asId(body.assignedToUserId, 'assignedToUserId') : null;
     if (assignedToUserId) await identity.assertReviewer(assignedToUserId);
-    const snapshot = await prayerData(body, auth, null, { communityAuthorized: Boolean(communityMembership) });
     const format = parsed.format ?? SessionFormat.REGULAR;
-    const visibility = parsed.visibility ?? SessionVisibility.PUBLIC;
-    if (format === SessionFormat.FAMILY && visibility !== SessionVisibility.INVITE_ONLY)
-      throw errors.badRequest('VALIDATION_FAILED', 'family требует invite_only');
+    const urgency = parsed.urgency ?? SessionUrgency.NORMAL;
+    const visibility =
+      parsed.visibility ?? (format === SessionFormat.FAMILY ? SessionVisibility.INVITE_ONLY : SessionVisibility.PUBLIC);
+    assertLegacySessionType(format, urgency, visibility);
+    if (urgency === SessionUrgency.SOS) parsed.name = LEGACY_SOS_NAME;
+    const snapshot = await prayerData({ ...body, urgency: urgency.toLowerCase() }, auth, null, {
+      communityAuthorized: Boolean(communityMembership),
+    });
     if (parsed.coverAssetId) {
       const asset = await prisma.asset.findUnique({ where: { id: parsed.coverAssetId } });
       if (!asset || String(asset.uploadedByUserId) !== auth.userId)
@@ -437,20 +520,37 @@ class PrayerService {
         operation: 'session.create',
         key,
         input: body,
-        persistData: (data) => ({ sessionId: data.id }),
+        persistData: (data) => ({
+          sessionId: data.id,
+          initialInvitationId: data.initialInvitation?.id ?? null,
+        }),
         replayResolver: async (command) => {
           const current = await prisma.prayerSession.findUnique({
             where: { id: BigInt(command.result.sessionId) },
             include: sessionInclude,
           });
           if (!current) throw errors.conflict('STATE_CONFLICT', 'Созданная сессия больше недоступна');
-          return presenters.sessionDetail(current, auth);
+          let initialInvitation = command.result.initialInvitation ?? null;
+          if (command.result.initialInvitationId) {
+            const invitation = await prisma.sessionInvitation.findUnique({
+              where: { id: BigInt(command.result.initialInvitationId) },
+            });
+            if (!invitation || invitation.sessionId !== current.id) {
+              throw errors.conflict('STATE_CONFLICT', 'Приглашение созданной сессии больше недоступно');
+            }
+            initialInvitation = presentInitialInvitation(invitation);
+          }
+          return {
+            ...presenters.sessionDetail(current, auth),
+            initialInvitation,
+          };
         },
       },
       async () => {
         let row;
+        let initialInvitation = null;
         try {
-          row = await withActor(auth.userId, async (tx) => {
+          const createdResult = await withActor(auth.userId, async (tx) => {
             const created = await tx.prayerSession.create({
               data: {
                 createdByUserId: BigInt(auth.userId),
@@ -463,6 +563,25 @@ class PrayerService {
                 ...(scheduledOnCreate ? { status: SessionStatus.SCHEDULED } : {}),
               },
             });
+            await tx.sessionLike.create({
+              data: { sessionId: created.id, userId: BigInt(auth.userId) },
+            });
+            let invitation = null;
+            if (visibility === SessionVisibility.INVITE_ONLY) {
+              const token = randomToken();
+              const saved = await tx.sessionInvitation.create({
+                data: {
+                  sessionId: created.id,
+                  createdByUserId: BigInt(auth.userId),
+                  tokenHash: sha256(token),
+                  tokenCiphertext: encryptInvitationToken(token),
+                  legacyPermanent: true,
+                  expiresAt: created.plannedEndAt,
+                  maxUses: null,
+                },
+              });
+              invitation = presentInitialInvitation(saved, token);
+            }
             if (approvalRequired && scheduledOnCreate) {
               await requestApproval(tx, created, auth, approvalReviewerId);
             } else if (approvalReviewerId) {
@@ -505,8 +624,13 @@ class PrayerService {
                 `event:session:${created.id}:revision:${created.contentRevision}:scheduled`,
                 { plannedAt: created.plannedAt, plannedEndAt: created.plannedEndAt },
               );
-            return tx.prayerSession.findUnique({ where: { id: created.id }, include: sessionInclude });
+            return {
+              row: await tx.prayerSession.findUnique({ where: { id: created.id }, include: sessionInclude }),
+              invitation,
+            };
           });
+          row = createdResult.row;
+          initialInvitation = createdResult.invitation;
         } catch (error) {
           if (error.code !== 'P2002') throw error;
           row = await prisma.prayerSession.findUnique({
@@ -515,7 +639,12 @@ class PrayerService {
           });
           if (!row) throw error;
         }
-        return { status: 201, data: presenters.sessionDetail(row, auth), resourceType: 'session', resourceId: row.id };
+        return {
+          status: 201,
+          data: { ...presenters.sessionDetail(row, auth), initialInvitation },
+          resourceType: 'session',
+          resourceId: row.id,
+        };
       },
     );
   }
@@ -529,16 +658,6 @@ class PrayerService {
     assertRevision(before, body.expectedRevision);
     if (!['DRAFT', 'SCHEDULED'].includes(before.status))
       throw errors.conflict('STATE_CONFLICT', 'Содержание уже заморожено');
-    const changesPrayer = [
-      'prayerSource',
-      'prayerTextId',
-      'prayerCategoryId',
-      'customPrayerName',
-      'customPrayerText',
-    ].some((key) => body[key] !== undefined);
-    const snapshot = changesPrayer
-      ? await prayerData(body, auth, before, { communityAuthorized: Boolean(before.communityId) })
-      : {};
     const assignedToUserId =
       body.assignedToUserId === undefined
         ? before.approval?.assignedToUserId
@@ -548,8 +667,22 @@ class PrayerService {
     if (body.assignedToUserId) await identity.assertReviewer(assignedToUserId);
     const format = parsed.format ?? before.format;
     const visibility = parsed.visibility ?? before.visibility;
-    if (format === SessionFormat.FAMILY && visibility !== SessionVisibility.INVITE_ONLY)
-      throw errors.badRequest('VALIDATION_FAILED', 'family требует invite_only');
+    const urgency = parsed.urgency ?? before.urgency;
+    assertLegacySessionType(format, urgency, visibility);
+    if (urgency === SessionUrgency.SOS) parsed.name = LEGACY_SOS_NAME;
+    const changesPrayer = [
+      'prayerSource',
+      'prayerTextId',
+      'prayerCategoryId',
+      'customPrayerName',
+      'customPrayerText',
+      'urgency',
+    ].some((key) => body[key] !== undefined);
+    const snapshot = changesPrayer
+      ? await prayerData({ ...body, urgency: urgency.toLowerCase() }, auth, before, {
+          communityAuthorized: Boolean(before.communityId),
+        })
+      : {};
     if (
       (parsed.transcriptionRequested ?? before.transcriptionRequested) &&
       !(parsed.recordingRequested ?? before.recordingRequested)
@@ -589,7 +722,10 @@ class PrayerService {
     v.exact(body, ['expectedRevision', 'plannedAt', 'plannedEndAt']);
     const id = asId(sessionIdValue, 'sessionId');
     const plannedAt = v.date(body.plannedAt, 'plannedAt');
-    const plannedEndAt = v.date(body.plannedEndAt, 'plannedEndAt');
+    const plannedEndAt =
+      body.plannedEndAt === undefined
+        ? new Date(plannedAt.getTime() + LEGACY_SESSION_DURATION_MS)
+        : v.date(body.plannedEndAt, 'plannedEndAt');
     if (plannedEndAt <= plannedAt)
       throw errors.badRequest('VALIDATION_FAILED', 'plannedEndAt должен быть позже plannedAt');
     const candidate = await prisma.prayerSession.findUnique({ where: { id }, include: { approval: true } });
@@ -923,15 +1059,8 @@ class PrayerService {
     const session = await prisma.prayerSession.findUnique({ where: { id }, include: sessionInclude });
     if (!session) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
     policy.assertHost(session, auth);
-    return (await prisma.sessionInvitation.findMany({ where: { sessionId: id }, orderBy: { id: 'desc' } })).map(
-      (row) => ({
-        id: String(row.id),
-        expiresAt: row.expiresAt,
-        maxUses: row.maxUses,
-        useCount: row.useCount,
-        revokedAt: row.revokedAt,
-        createdAt: row.createdAt,
-      }),
+    return (await prisma.sessionInvitation.findMany({ where: { sessionId: id }, orderBy: { id: 'desc' } })).map((row) =>
+      presentInvitation(row, { revealLegacyToken: true }),
     );
   }
 
@@ -952,24 +1081,35 @@ class PrayerService {
         input: body,
         persistData: (data) => ({
           id: data.id,
-          expiresAt: data.expiresAt,
-          maxUses: data.maxUses,
-          useCount: data.useCount,
         }),
+        replayResolver: async (command) => {
+          const invitation = await prisma.sessionInvitation.findUnique({ where: { id: BigInt(command.result.id) } });
+          if (!invitation || invitation.sessionId !== id || !invitation.tokenCiphertext) {
+            throw errors.conflict('STATE_CONFLICT', 'Приглашение больше недоступно');
+          }
+          return presentInvitation(invitation, { token: decryptInvitationToken(invitation.tokenCiphertext) });
+        },
       },
       async () => {
         const token = randomToken();
         const tokenHash = sha256(token);
         const invitation = await withActor(auth.userId, (tx) =>
           tx.sessionInvitation.create({
-            data: { sessionId: id, createdByUserId: BigInt(auth.userId), tokenHash, expiresAt, maxUses },
+            data: {
+              sessionId: id,
+              createdByUserId: BigInt(auth.userId),
+              tokenHash,
+              tokenCiphertext: encryptInvitationToken(token),
+              expiresAt,
+              maxUses,
+            },
           }),
         );
         return {
           status: 201,
           resourceType: 'invitation',
           resourceId: invitation.id,
-          data: { id: String(invitation.id), token, expiresAt, maxUses, useCount: 0 },
+          data: presentInvitation(invitation, { token }),
         };
       },
     );
@@ -1412,5 +1552,8 @@ module.exports = {
   approvalRequiredForSession,
   shouldPrepareImmediately,
   mayUseCustomPrayerText,
+  assertLegacySessionType,
+  LEGACY_SESSION_DURATION_MS,
+  normalizeSessionBody,
   enumMap,
 };

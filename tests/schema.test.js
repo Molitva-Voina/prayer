@@ -157,6 +157,14 @@ const source = async () =>
       reject(`INSERT INTO prayer.session_messages(session_id,user_id,body) VALUES (${id},4,'Hello')`, /active member/));
     await test('multiple device connections survive independently', async () => {
       await db.exec(`INSERT INTO prayer.session_connections(session_id,user_id) VALUES (${id},3),(${id},3)`);
+      assert.equal(
+        (
+          await one(
+            `SELECT count(DISTINCT user_id)::int AS n FROM prayer.session_connections WHERE session_id=${id} AND disconnected_at IS NULL`,
+          )
+        ).n,
+        1,
+      );
       await db.exec(
         `UPDATE prayer.session_connections SET disconnected_at=now(),disconnect_reason='left' WHERE id=(SELECT id FROM prayer.session_connections WHERE session_id=${id} LIMIT 1)`,
       );

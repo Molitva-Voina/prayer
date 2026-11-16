@@ -92,7 +92,7 @@ SQL-only таблица `metric_counters` хранит низкокардина�
 
 | Enum | Значения JS |
 |---|---|
-| SessionVisibility | PUBLIC, PRIVATE, INVITE_ONLY |
+| SessionVisibility | PUBLIC, INVITE_ONLY (`private` поддерживается только как временный входной alias) |
 | SessionFormat | REGULAR, FAMILY |
 | SessionUrgency | NORMAL, SOS |
 | SessionStatus | DRAFT, SCHEDULED, LIVE, FINISHED, CANCELLED |

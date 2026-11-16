@@ -137,7 +137,6 @@ enum SessionUrgency {
 
 enum SessionVisibility {
   PUBLIC      @map("public")
-  PRIVATE     @map("private")
   INVITE_ONLY @map("invite_only")
 
   @@map("session_visibility")

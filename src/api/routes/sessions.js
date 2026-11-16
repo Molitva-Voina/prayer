@@ -88,6 +88,11 @@ router.get(
   asyncHandler(async (req, res) => paged(req, res, await s.mine(req.query, req.auth))),
 );
 router.get(
+  '/reviewers',
+  requireAuth,
+  asyncHandler(async (req, res) => send(req, res, await s.listReviewers(req.query, req.auth))),
+);
+router.get(
   '/:sessionId',
   asyncHandler(async (req, res) => send(req, res, await s.getSession(req.params.sessionId, req.auth))),
 );
