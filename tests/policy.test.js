@@ -6,6 +6,7 @@ const {
   explicitApprovalRequired,
   approvalWaivedForCreator,
   creatorAutoApproved,
+  autoApprove,
   approvalRequiredForSession,
   mayUseCustomPrayerText,
   assertSessionCreator,
@@ -99,6 +100,23 @@ test('every request records approval and trusted creators are approved automatic
     ),
     true,
   );
+});
+
+test('automatic approval records its creator as the reviewer', async () => {
+  const updates = [];
+  const tx = {
+    sessionApproval: {
+      update: async (value) => {
+        updates.push(value);
+        return value.data;
+      },
+    },
+  };
+  await autoApprove(tx, { id: 17n }, auth(9, ['prayer.sessions.manage']));
+  assert.equal(updates.length, 2);
+  assert.equal(updates[1].data.status, 'APPROVED');
+  assert.equal(updates[1].data.reviewedByUserId, 9n);
+  assert.equal(updates[1].data.reason, 'auto_approved_by_creator_account_type');
 });
 
 test('legacy creators and session type matrix are enforced', () => {

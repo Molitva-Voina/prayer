@@ -172,7 +172,7 @@ async function autoApprove(tx, session, auth) {
     data: {
       status: ApprovalStatus.APPROVED,
       reviewedAt: now(),
-      reviewedByUserId: null,
+      reviewedByUserId: BigInt(auth.userId),
       reason: 'auto_approved_by_creator_account_type',
     },
   });
@@ -1584,6 +1584,7 @@ module.exports = {
   explicitApprovalRequired,
   approvalWaivedForCreator,
   creatorAutoApproved,
+  autoApprove,
   approvalRequiredForSession,
   shouldPrepareImmediately,
   mayUseCustomPrayerText,
