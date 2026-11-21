@@ -3,7 +3,11 @@ const assert = require('node:assert/strict');
 
 const { OutboxWorker } = require('../src/workers/outbox-worker');
 const { autoStartScheduled } = require('../src/workers/schedulers');
-const { queueMediaAfterApproval, approvedSessionWindow } = require('../src/services/moderation-service');
+const {
+  queueMediaAfterApproval,
+  approvedSessionWindow,
+  prepareApprovedSession,
+} = require('../src/services/moderation-service');
 const { shouldPrepareImmediately, LEGACY_SESSION_DURATION_MS } = require('../src/services/prayer-service');
 
 const startedSession = () => {
@@ -186,6 +190,50 @@ test('approval restarts an SOS moderation request in a fresh three-hour window',
   assert.equal(approved.plannedAt, approvedAt);
   assert.equal(approved.plannedEndAt.getTime() - approved.plannedAt.getTime(), LEGACY_SESSION_DURATION_MS);
   assert.equal(approvedSessionWindow({ ...pending, urgency: 'NORMAL' }, approvedAt).plannedAt, pending.plannedAt);
+});
+
+test('SOS window refresh resubmits the reset revision before the final approval', async () => {
+  const pending = {
+    id: 9n,
+    createdByUserId: 6n,
+    urgency: 'SOS',
+    approvalRequired: true,
+    plannedAt: new Date('2026-11-21T12:00:00.000Z'),
+    plannedEndAt: new Date('2026-11-21T15:00:00.000Z'),
+    approval: {
+      status: 'PENDING',
+      requestedByUserId: 6n,
+      assignedToUserId: 1n,
+    },
+  };
+  const approvalUpdates = [];
+  const tx = {
+    prayerSession: {
+      update: async ({ data }) => ({
+        ...pending,
+        ...data,
+        contentRevision: 2,
+        approval: { ...pending.approval, status: 'NOT_REQUESTED' },
+      }),
+    },
+    sessionApproval: {
+      update: async (value) => {
+        approvalUpdates.push(value);
+        return { ...pending.approval, status: value.data.status, contentRevision: 2, requestNumber: 2 };
+      },
+    },
+  };
+
+  const refreshed = await prepareApprovedSession(tx, pending, new Date('2026-11-21T14:00:00.000Z'));
+
+  assert.equal(refreshed.contentRevision, 2);
+  assert.equal(refreshed.approval.status, 'PENDING');
+  assert.equal(refreshed.approval.requestNumber, 2);
+  assert.deepEqual(approvalUpdates[0].data, {
+    status: 'PENDING',
+    requestedByUserId: 6n,
+    assignedToUserId: 1n,
+  });
 });
 
 test('approval queues media preparation for an in-window regular session', async () => {

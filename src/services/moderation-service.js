@@ -47,6 +47,26 @@ function approvedSessionWindow(session, currentTime = now()) {
   };
 }
 
+async function prepareApprovedSession(tx, session, currentTime = now()) {
+  const approvedWindow = approvedSessionWindow(session, currentTime);
+  if (approvedWindow === session) return session;
+  const updated = await tx.prayerSession.update({
+    where: { id: session.id },
+    data: { plannedAt: approvedWindow.plannedAt, plannedEndAt: approvedWindow.plannedEndAt },
+    include,
+  });
+  if (updated.approval?.status !== ApprovalStatus.NOT_REQUESTED) return updated;
+  const approval = await tx.sessionApproval.update({
+    where: { sessionId: session.id },
+    data: {
+      status: ApprovalStatus.PENDING,
+      requestedByUserId: session.approval.requestedByUserId ?? session.createdByUserId,
+      assignedToUserId: session.approval.assignedToUserId,
+    },
+  });
+  return { ...updated, approval };
+}
+
 async function queueMediaAfterApproval(tx, session, requestNumber, currentTime = now()) {
   if (session.urgency === SessionUrgency.SOS) return false;
   if (!approvalStartsNow(session, currentTime)) return false;
@@ -185,6 +205,7 @@ class ModerationService {
       const expectedCurrent = decision === 'REVOKED' ? ApprovalStatus.APPROVED : ApprovalStatus.PENDING;
       if (session.approval.status === target) return presenters.approval(session.approval);
       if (session.approval.status !== expectedCurrent) throw errors.conflict('STATE_CONFLICT', 'Решение уже изменено');
+      let decidedSession = decision === 'APPROVED' ? await prepareApprovedSession(tx, session) : session;
       if (decision === 'REVOKED' && session.status === SessionStatus.LIVE) {
         await tx.sessionConnection.updateMany({
           where: { sessionId, disconnectedAt: null },
@@ -217,22 +238,14 @@ class ModerationService {
         key: `session:${sessionId}:request:${row.requestNumber}:decision:${decision.toLowerCase()}`,
         payload: {
           sessionId: String(sessionId),
-          contentRevision: session.contentRevision,
+          contentRevision: decidedSession.contentRevision,
           requestNumber: row.requestNumber,
           decision: decision.toLowerCase(),
           reason: why,
         },
       });
-      let decidedSession = session;
       if (decision === 'APPROVED') {
-        const approvedWindow = approvedSessionWindow(session);
-        if (approvedWindow !== session) {
-          decidedSession = await tx.prayerSession.update({
-            where: { id: sessionId },
-            data: { plannedAt: approvedWindow.plannedAt, plannedEndAt: approvedWindow.plannedEndAt },
-            include,
-          });
-        }
+        decidedSession = { ...decidedSession, approval: row };
         await queueMediaAfterApproval(tx, decidedSession, row.requestNumber);
       }
       await realtime(tx, decidedSession, 'approval.updated');
@@ -783,4 +796,5 @@ module.exports = {
   approvalStartsNow,
   queueMediaAfterApproval,
   approvedSessionWindow,
+  prepareApprovedSession,
 };
