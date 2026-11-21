@@ -43,7 +43,6 @@ const enumMap = (value, values, path, optional = false) => {
 const asId = (value, path = 'id') => v.id(value, path);
 const now = () => new Date();
 const LEGACY_SESSION_DURATION_MS = 3 * 60 * 60 * 1000;
-const LEGACY_SOS_NAME = 'SOS - срочная трансляция';
 const sessionInclude = { approval: true, integration: true, members: true, _count: { select: { likes: true } } };
 
 const shouldPrepareImmediately = (startImmediately, approvalRequired) => startImmediately && !approvalRequired;
@@ -107,8 +106,15 @@ function approvalWaivedForCreator(auth, format, assignedToUserId = null) {
   return format === SessionFormat.FAMILY || Boolean(auth?.verified && ['clergy', 'church'].includes(auth.accountType));
 }
 
-function explicitApprovalRequired(auth, assignedToUserId, format) {
-  return !approvalWaivedForCreator(auth, format, assignedToUserId);
+function creatorAutoApproved(auth) {
+  return (
+    policy.hasPermission(auth, 'prayer.sessions.manage') ||
+    Boolean(auth?.verified && ['clergy', 'church'].includes(auth.accountType))
+  );
+}
+
+function explicitApprovalRequired() {
+  return true;
 }
 
 function approvalRequiredForSession(auth, session, assignedToUserId = session.approval?.assignedToUserId) {
@@ -150,6 +156,26 @@ async function requestApproval(tx, session, auth, assignedToUserId) {
     },
   });
   return approval;
+}
+
+async function autoApprove(tx, session, auth) {
+  await tx.sessionApproval.update({
+    where: { sessionId: session.id },
+    data: {
+      status: ApprovalStatus.PENDING,
+      requestedByUserId: BigInt(auth.userId),
+      assignedToUserId: null,
+    },
+  });
+  return tx.sessionApproval.update({
+    where: { sessionId: session.id },
+    data: {
+      status: ApprovalStatus.APPROVED,
+      reviewedAt: now(),
+      reviewedByUserId: null,
+      reason: 'auto_approved_by_creator_account_type',
+    },
+  });
 }
 
 function assertSessionCreator(auth) {
@@ -234,13 +260,16 @@ async function prayerData(body, auth, existing = null, { communityAuthorized = f
       const urgency = body.urgency === undefined ? existing?.urgency : enumMap(body.urgency, SessionUrgency, 'urgency');
       if (urgency !== SessionUrgency.SOS)
         throw errors.badRequest('PRAYER_TEXT_REQUIRED', 'Выберите молитву либо укажите собственный текст');
+      const rawCategoryId = body.prayerCategoryId ?? existing?.prayerCategoryId;
+      if (!rawCategoryId) throw errors.badRequest('PRAYER_CATEGORY_REQUIRED', 'Выберите категорию молитвы');
+      const category = await content.prayerCategorySnapshot(asId(rawCategoryId, 'prayerCategoryId'));
       return {
         prayerSource: PrayerSource.UNSPECIFIED,
         prayerTextId: null,
-        prayerCategoryId: null,
+        prayerCategoryId: category.prayerCategoryId,
         prayerNameSnapshot: null,
         prayerTextSnapshot: null,
-        prayerCategoryNameSnapshot: null,
+        prayerCategoryNameSnapshot: category.prayerCategoryNameSnapshot,
       };
     }
     const textId = asId(rawTextId, 'prayerTextId');
@@ -267,13 +296,16 @@ async function prayerData(body, auth, existing = null, { communityAuthorized = f
   const urgency = body.urgency === undefined ? existing?.urgency : enumMap(body.urgency, SessionUrgency, 'urgency');
   if (urgency !== SessionUrgency.SOS)
     throw errors.badRequest('VALIDATION_FAILED', 'unspecified разрешён только для SOS');
+  const rawCategoryId = body.prayerCategoryId ?? existing?.prayerCategoryId;
+  if (!rawCategoryId) throw errors.badRequest('PRAYER_CATEGORY_REQUIRED', 'Выберите категорию молитвы');
+  const category = await content.prayerCategorySnapshot(asId(rawCategoryId, 'prayerCategoryId'));
   return {
     prayerSource: source,
     prayerTextId: null,
-    prayerCategoryId: null,
+    prayerCategoryId: category.prayerCategoryId,
     prayerNameSnapshot: null,
     prayerTextSnapshot: null,
-    prayerCategoryNameSnapshot: null,
+    prayerCategoryNameSnapshot: category.prayerCategoryNameSnapshot,
   };
 }
 function normalizeSessionBody(body, { patch = false } = {}) {
@@ -295,18 +327,15 @@ function normalizeSessionBody(body, { patch = false } = {}) {
     'assignedToUserId',
     'coverAssetId',
     ...(patch ? [] : ['startImmediately']),
-    ...(patch ? [] : ['communityId']),
     patch ? 'expectedRevision' : 'clientRequestKey',
   ];
   v.exact(body, allowed);
   const result = {};
-  if (!patch && body.communityId !== undefined) result.communityId = asId(body.communityId, 'communityId');
   if (!patch && body.startImmediately !== undefined) {
     v.boolean(body.startImmediately, 'startImmediately');
   }
   if (!patch || body.name !== undefined) {
-    const sosCreate = !patch && String(body.urgency ?? '').toLowerCase() === 'sos';
-    result.name = sosCreate ? LEGACY_SOS_NAME : v.string(body.name, 'name', { min: 1, max: 150 });
+    result.name = v.string(body.name, 'name', { min: 1, max: 150 });
   }
   if (body.description !== undefined)
     result.description = v.string(body.description, 'description', { min: 1, max: 10000 });
@@ -406,6 +435,8 @@ class PrayerService {
     const rows = await prisma.prayerSession.findMany({
       where,
       include: {
+        approval: true,
+        ...(auth ? { likes: { where: { userId: BigInt(auth.userId) }, select: { userId: true }, take: 1 } } : {}),
         _count: {
           select: {
             likes: true,
@@ -445,7 +476,11 @@ class PrayerService {
       where.approval = { status: enumMap(query.approvalStatus, ApprovalStatus, 'approvalStatus') };
     const rows = await prisma.prayerSession.findMany({
       where,
-      include: { _count: { select: { likes: true } } },
+      include: {
+        approval: true,
+        likes: { where: { userId }, select: { userId: true }, take: 1 },
+        _count: { select: { likes: true } },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: take + 1,
     });
@@ -454,7 +489,13 @@ class PrayerService {
 
   async getSession(sessionIdValue, auth) {
     const id = asId(sessionIdValue, 'sessionId');
-    const row = await prisma.prayerSession.findUnique({ where: { id }, include: sessionInclude });
+    const row = await prisma.prayerSession.findUnique({
+      where: { id },
+      include: {
+        ...sessionInclude,
+        ...(auth ? { likes: { where: { userId: BigInt(auth.userId) }, select: { userId: true }, take: 1 } } : {}),
+      },
+    });
     if (!row) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
     policy.assertSummary(row, auth);
     const presence = await presenceForSession(id);
@@ -470,13 +511,7 @@ class PrayerService {
   async createSession(body, auth, key) {
     const parsed = normalizeSessionBody(body);
     const startImmediately = body.startImmediately === true;
-    if (settings.mvp.communityOnlyMode && !parsed.communityId) {
-      throw errors.badRequest('COMMUNITY_REQUIRED', 'Для первого запуска молитва должна относиться к сообществу');
-    }
-    const communityMembership = parsed.communityId
-      ? await community.assertPrayerCreator(parsed.communityId, auth)
-      : null;
-    if (!communityMembership) assertSessionCreator(auth);
+    assertSessionCreator(auth);
     if (startImmediately && (body.plannedAt !== undefined || body.plannedEndAt !== undefined)) {
       throw errors.badRequest('VALIDATION_FAILED', 'Для немедленного запуска время определяет сервер');
     }
@@ -502,18 +537,16 @@ class PrayerService {
     const visibility =
       parsed.visibility ?? (format === SessionFormat.FAMILY ? SessionVisibility.INVITE_ONLY : SessionVisibility.PUBLIC);
     assertLegacySessionType(format, urgency, visibility);
-    if (urgency === SessionUrgency.SOS) parsed.name = LEGACY_SOS_NAME;
-    const snapshot = await prayerData({ ...body, urgency: urgency.toLowerCase() }, auth, null, {
-      communityAuthorized: Boolean(communityMembership),
-    });
+    const snapshot = await prayerData({ ...body, urgency: urgency.toLowerCase() }, auth);
     if (parsed.coverAssetId) {
       const asset = await prisma.asset.findUnique({ where: { id: parsed.coverAssetId } });
       if (!asset || String(asset.uploadedByUserId) !== auth.userId)
         throw errors.badRequest('ASSET_INVALID', 'Обложка недоступна');
     }
-    const approvalRequired = explicitApprovalRequired(auth, assignedToUserId, format);
+    const approvalRequired = true;
+    const autoApproved = creatorAutoApproved(auth);
     const approvalReviewerId =
-      approvalRequired && scheduledOnCreate ? await resolveApprovalReviewer(auth, assignedToUserId) : assignedToUserId;
+      !autoApproved && scheduledOnCreate ? await resolveApprovalReviewer(auth, assignedToUserId) : null;
     return runIdempotent(
       {
         userId: auth.userId,
@@ -582,7 +615,9 @@ class PrayerService {
               });
               invitation = presentInitialInvitation(saved, token);
             }
-            if (approvalRequired && scheduledOnCreate) {
+            if (autoApproved) {
+              await autoApprove(tx, created, auth);
+            } else if (approvalRequired && scheduledOnCreate) {
               await requestApproval(tx, created, auth, approvalReviewerId);
             } else if (approvalReviewerId) {
               await tx.sessionApproval.update({
@@ -669,7 +704,6 @@ class PrayerService {
     const visibility = parsed.visibility ?? before.visibility;
     const urgency = parsed.urgency ?? before.urgency;
     assertLegacySessionType(format, urgency, visibility);
-    if (urgency === SessionUrgency.SOS) parsed.name = LEGACY_SOS_NAME;
     const changesPrayer = [
       'prayerSource',
       'prayerTextId',
@@ -1549,6 +1583,7 @@ module.exports = {
   assertSessionCreator,
   explicitApprovalRequired,
   approvalWaivedForCreator,
+  creatorAutoApproved,
   approvalRequiredForSession,
   shouldPrepareImmediately,
   mayUseCustomPrayerText,

@@ -48,6 +48,7 @@ function approvedSessionWindow(session, currentTime = now()) {
 }
 
 async function queueMediaAfterApproval(tx, session, requestNumber, currentTime = now()) {
+  if (session.urgency === SessionUrgency.SOS) return false;
   if (!approvalStartsNow(session, currentTime)) return false;
   if (
     ['CREATING', 'READY'].includes(session.integration?.status) &&

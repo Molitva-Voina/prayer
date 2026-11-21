@@ -4,6 +4,28 @@ const { requestJson } = require('../http-client');
 const { getServiceToken } = require('../identity-service-token');
 
 class ContentAdapter {
+  async prayerCategorySnapshot(prayerCategoryId) {
+    let categories;
+    try {
+      categories = await requestJson(settings.integrations.contentBaseUrl, '/api/v1/prayer-categories', {
+        timeoutMs: settings.integrations.timeoutMs,
+      });
+    } catch (error) {
+      if (error.dependencyStatus === 404)
+        throw errors.badRequest('PRAYER_CATEGORY_INVALID', 'Опубликованная категория молитв не найдена');
+      throw error;
+    }
+    const category = Array.isArray(categories)
+      ? categories.find((item) => String(item.id) === String(prayerCategoryId))
+      : null;
+    if (!category?.id || !category.name)
+      throw errors.badRequest('PRAYER_CATEGORY_INVALID', 'Опубликованная категория молитв не найдена');
+    return {
+      prayerCategoryId: BigInt(String(category.id)),
+      prayerCategoryNameSnapshot: category.name,
+    };
+  }
+
   async prayerSnapshot(prayerTextId, prayerCategoryId) {
     let data;
     try {

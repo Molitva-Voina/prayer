@@ -1589,7 +1589,7 @@ components:
     CreateSession:
       type: object
       additionalProperties: false
-      required: [clientRequestKey, description]
+      required: [clientRequestKey, name, description]
       allOf:
         - oneOf:
             - required: [plannedAt]
@@ -1600,16 +1600,10 @@ components:
               properties: { prayerSource: { const: catalog } }
             - required: [customPrayerName, customPrayerText]
               properties: { prayerSource: { const: custom } }
-            - required: [urgency]
-              properties: { urgency: { const: sos } }
-        - oneOf:
-            - required: [name]
-              properties: { urgency: { enum: [normal] } }
-            - required: [urgency]
+            - required: [urgency, prayerCategoryId]
               properties: { urgency: { const: sos } }
       properties:
         clientRequestKey: { type: string, format: uuid }
-        communityId: { $ref: '#/components/schemas/BigIntId' }
         name: { type: string, minLength: 1, maxLength: 150 }
         description: { type: string, minLength: 1, maxLength: 10000 }
         visibility: { $ref: '#/components/schemas/InputVisibility' }
@@ -1618,7 +1612,7 @@ components:
         startImmediately:
           type: boolean
           default: false
-          description: Создать медиакомнату и начать эфир сразу после создания сессии
+          description: Назначить ближайшее серверное время; SOS остаётся запланированным до ручного запуска ведущим
         prayerSource: { type: string, enum: [catalog, custom, unspecified] }
         prayerTextId: { $ref: '#/components/schemas/BigIntId' }
         prayerCategoryId: { $ref: '#/components/schemas/BigIntId' }

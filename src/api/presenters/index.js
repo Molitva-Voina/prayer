@@ -33,6 +33,8 @@ function sessionCard(session, { privateSummary = false } = {}) {
     },
     isPrivate: session.visibility !== 'PUBLIC',
     interestCount: session._count?.likes ?? session.interestCount ?? 0,
+    interested: Array.isArray(session.likes) ? session.likes.length > 0 : undefined,
+    approval: session.approval ? { status: lower(session.approval.status) } : null,
     guestOnlineCount,
     memberOnlineCount,
     onlineCount: guestOnlineCount + memberOnlineCount,

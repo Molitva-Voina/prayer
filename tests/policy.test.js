@@ -5,6 +5,7 @@ const presenters = require('../src/api/presenters');
 const {
   explicitApprovalRequired,
   approvalWaivedForCreator,
+  creatorAutoApproved,
   approvalRequiredForSession,
   mayUseCustomPrayerText,
   assertSessionCreator,
@@ -73,9 +74,9 @@ test('every active legacy account may provide its own prayer text', () => {
   assert.equal(mayUseCustomPrayerText({ ...auth(9), accountType: 'service' }), false);
 });
 
-test('verified clergy and church creators do not need a separate blessing', () => {
+test('every request records approval and trusted creators are approved automatically', () => {
   assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'church', verified: false }, null, 'REGULAR'), true);
-  assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'church', verified: true }, null, 'REGULAR'), false);
+  assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'church', verified: true }, null, 'REGULAR'), true);
   assert.equal(explicitApprovalRequired({ ...auth(9), accountType: 'clergy', verified: true }, 12n, 'REGULAR'), true);
   assert.equal(
     explicitApprovalRequired({ ...auth(9), accountType: 'layperson', verified: true }, 12n, 'REGULAR'),
@@ -83,8 +84,13 @@ test('verified clergy and church creators do not need a separate blessing', () =
   );
   assert.equal(
     explicitApprovalRequired({ ...auth(9), accountType: 'layperson', verified: true }, null, 'FAMILY'),
-    false,
+    true,
   );
+  assert.equal(creatorAutoApproved({ ...auth(9), accountType: 'layperson', verified: true }), false);
+  assert.equal(creatorAutoApproved({ ...auth(9), accountType: 'church', verified: false }), false);
+  assert.equal(creatorAutoApproved({ ...auth(9), accountType: 'church', verified: true }), true);
+  assert.equal(creatorAutoApproved({ ...auth(9), accountType: 'clergy', verified: true }), true);
+  assert.equal(creatorAutoApproved(auth(9, ['prayer.sessions.manage'])), true);
   assert.equal(approvalWaivedForCreator({ ...auth(9), accountType: 'clergy', verified: true }, 'REGULAR'), true);
   assert.equal(
     approvalRequiredForSession(

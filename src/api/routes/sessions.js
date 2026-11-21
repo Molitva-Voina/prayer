@@ -164,10 +164,7 @@ router.put(
 router.delete(
   '/:sessionId/interest',
   requireAuth,
-  asyncHandler(async (req, res) => {
-    await s.setInterest(req.params.sessionId, req.auth, false);
-    return empty(req, res);
-  }),
+  asyncHandler(async (req, res) => send(req, res, await s.setInterest(req.params.sessionId, req.auth, false))),
 );
 router.post(
   '/:sessionId/join',

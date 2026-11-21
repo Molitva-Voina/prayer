@@ -1,4 +1,4 @@
-const { ApprovalStatus, SessionStatus, DeliveryStatus, MediaRoomStatus } = require('@prisma/client');
+const { ApprovalStatus, SessionStatus, SessionUrgency, DeliveryStatus, MediaRoomStatus } = require('@prisma/client');
 const { createHash } = require('node:crypto');
 const settings = require('../config/settings');
 const { prisma, withActor } = require('../api/models');
@@ -261,6 +261,7 @@ async function autoStartScheduled(database = prisma) {
   const sessions = await database.prayerSession.findMany({
     where: {
       status: SessionStatus.SCHEDULED,
+      urgency: { not: SessionUrgency.SOS },
       plannedAt: { lte: currentTime },
       plannedEndAt: { gt: currentTime },
       approval: { status: { in: [ApprovalStatus.APPROVED, ApprovalStatus.WAIVED] } },

@@ -148,8 +148,14 @@ test('automatic start queues activation without rewriting a prepared integration
       },
     },
   };
+  let scheduledFilter;
   const database = {
-    prayerSession: { findMany: async () => [{ id: session.id }] },
+    prayerSession: {
+      findMany: async ({ where }) => {
+        scheduledFilter = where;
+        return [{ id: session.id }];
+      },
+    },
     $transaction: async (callback) => callback(transaction),
   };
 
@@ -158,6 +164,7 @@ test('automatic start queues activation without rewriting a prepared integration
   assert.equal(outboxEvents.length, 1);
   assert.equal(outboxEvents[0].topic, 'prayer.media.reconcile');
   assert.equal(outboxEvents[0].deduplicationKey, 'session:5:revision:3:activate-prepared');
+  assert.deepEqual(scheduledFilter.urgency, { not: 'SOS' });
 });
 
 test('immediate creation waits for a required approval before preparing media', () => {
@@ -217,6 +224,19 @@ test('approval queues media preparation for an in-window regular session', async
   assert.equal(outboxEvents[0].deduplicationKey, 'session:7:approval:3:prepare');
   assert.equal(outboxEvents[0].payload.plannedAt, plannedAt);
   assert.equal(outboxEvents[0].payload.plannedEndAt, plannedEndAt);
+});
+
+test('approval leaves an SOS request scheduled for an explicit host start', async () => {
+  const session = {
+    ...startedSession(),
+    urgency: 'SOS',
+  };
+  const tx = {
+    sessionIntegration: { upsert: async () => assert.fail('SOS must not prepare media automatically') },
+    outboxEvent: { upsert: async () => assert.fail('SOS must not enqueue an automatic start') },
+  };
+
+  assert.equal(await queueMediaAfterApproval(tx, session, 4, new Date()), false);
 });
 
 test('automatic start recovers a creating integration without a prepared room', async () => {

@@ -30,6 +30,8 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
       return res.end(
         JSON.stringify({ data: { id: '11', name: 'Prayer', body: 'Text', category: { id: '2', name: 'Category' } } }),
       );
+    if (req.url === '/api/v1/prayer-categories')
+      return res.end(JSON.stringify({ data: [{ id: '2', name: 'Category' }] }));
     if (req.url === '/createRoom')
       return res.end(
         JSON.stringify({
@@ -73,6 +75,9 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
     const snapshot = await content.prayerSnapshot(11n, 2n);
     assert.equal(snapshot.prayerTextSnapshot, 'Text');
     assert.equal(snapshot.prayerTextId, 11n);
+    const categorySnapshot = await content.prayerCategorySnapshot(2n);
+    assert.equal(categorySnapshot.prayerCategoryId, 2n);
+    assert.equal(categorySnapshot.prayerCategoryNameSnapshot, 'Category');
     assert.equal(seen.find((item) => item.url === '/api/v1/prayers/11').authorization, undefined);
     const plannedAt = new Date('2033-05-18T03:33:20.000Z');
     const plannedEndAt = new Date('2033-05-18T04:33:20.000Z');
@@ -109,6 +114,7 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
         '/verify',
         '/internal/v1/users/7/context',
         '/api/v1/prayers/11',
+        '/api/v1/prayer-categories',
         '/createRoom',
         '/getRoomList',
         '/checkRecord',
