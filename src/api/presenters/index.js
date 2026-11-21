@@ -43,6 +43,15 @@ function sessionCard(session, { privateSummary = false } = {}) {
 }
 function sessionDetail(session, auth) {
   const member = session.members?.find((row) => String(row.userId) === auth?.userId);
+  const currentTime = new Date();
+  const approvalReady = ['APPROVED', 'WAIVED'].includes(session.approval?.status);
+  const startWindowOpen = Boolean(
+    session.status === 'SCHEDULED' &&
+      session.plannedAt &&
+      session.plannedEndAt &&
+      session.plannedAt <= currentTime &&
+      currentTime < session.plannedEndAt,
+  );
   return {
     ...sessionCard(session),
     description: session.description,
@@ -79,6 +88,7 @@ function sessionDetail(session, auth) {
       ),
       join: Boolean(auth && ['SCHEDULED', 'LIVE'].includes(session.status)),
       moderate: Boolean(member && ['HOST', 'MODERATOR'].includes(member.role)),
+      start: Boolean(auth && String(session.createdByUserId) === auth.userId && approvalReady && startWindowOpen),
     },
   };
 }

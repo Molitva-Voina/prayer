@@ -208,3 +208,44 @@ test('member presenter contains legacy owner, account type, ban and speak capabi
   assert.equal(dto.banned, false);
   assert.equal(dto.canSpeak, true);
 });
+
+test('session start capability follows the server-side planned window', () => {
+  const currentTime = Date.now();
+  const baseSession = {
+    id: 18n,
+    communityId: null,
+    createdByUserId: 9n,
+    name: 'Запланированная молитва',
+    description: '',
+    visibility: 'PUBLIC',
+    format: 'REGULAR',
+    urgency: 'NORMAL',
+    status: 'SCHEDULED',
+    coverAssetId: null,
+    prayerTextId: null,
+    prayerCategoryId: null,
+    prayerNameSnapshot: null,
+    prayerTextSnapshot: null,
+    prayerCategoryNameSnapshot: null,
+    prayerSource: 'UNSPECIFIED',
+    recordingRequested: false,
+    transcriptionRequested: false,
+    plannedAt: new Date(currentTime - 60_000),
+    plannedEndAt: new Date(currentTime + 60_000),
+    startedAt: null,
+    endedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    contentRevision: 1,
+    approval: { status: 'APPROVED', contentRevision: 1, requestNumber: 1 },
+    integration: null,
+    members: [],
+    _count: { likes: 0, guestConnections: 0 },
+  };
+  assert.equal(presenters.sessionDetail(baseSession, auth(9)).capabilities.start, true);
+  assert.equal(
+    presenters.sessionDetail({ ...baseSession, plannedAt: new Date(currentTime + 60_000) }, auth(9)).capabilities.start,
+    false,
+  );
+  assert.equal(presenters.sessionDetail(baseSession, auth(10)).capabilities.start, false);
+});
