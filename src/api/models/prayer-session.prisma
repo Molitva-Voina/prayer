@@ -27,6 +27,8 @@ model PrayerSession {
   approvalRequired           Boolean           @default(true) @map("approval_required") @db.Boolean
   recordingRequested         Boolean           @default(false) @map("recording_requested") @db.Boolean
   transcriptionRequested     Boolean           @default(false) @map("transcription_requested") @db.Boolean
+  chatEnabled                Boolean           @default(true) @map("chat_enabled") @db.Boolean
+  chatSlowModeSeconds        Int               @default(0) @map("chat_slow_mode_seconds") @db.Integer
   plannedAt                  DateTime?         @map("planned_at") @db.Timestamptz(6)
   plannedEndAt               DateTime?         @map("planned_end_at") @db.Timestamptz(6)
   startedAt                  DateTime?         @map("started_at") @db.Timestamptz(6)

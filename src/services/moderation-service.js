@@ -281,6 +281,24 @@ class ModerationService {
     });
   }
 
+  async updateChatSettings(sessionIdValue, body, auth) {
+    v.exact(body, ['enabled', 'slowModeSeconds']);
+    const sessionId = id(sessionIdValue, 'sessionId');
+    const enabled = v.boolean(body.enabled, 'enabled');
+    const slowModeSeconds = v.integer(body.slowModeSeconds, 'slowModeSeconds', { min: 0, max: 300 });
+    return withActor(auth.userId, async (tx) => {
+      const session = await lockSession(tx, sessionId);
+      policy.assertLocalModeration(session, auth);
+      const updated = await tx.prayerSession.update({
+        where: { id: sessionId },
+        data: { chatEnabled: enabled, chatSlowModeSeconds: slowModeSeconds },
+        include,
+      });
+      await realtime(tx, updated, 'chat.settings_changed', { enabled, slowModeSeconds });
+      return { enabled: updated.chatEnabled, slowModeSeconds: updated.chatSlowModeSeconds };
+    });
+  }
+
   async changeMember(sessionIdValue, userIdValue, body, auth, action) {
     const allowed =
       action === 'unban'

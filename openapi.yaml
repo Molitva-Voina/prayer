@@ -700,21 +700,29 @@ paths:
                       {
                         type: object,
                         additionalProperties: false,
-                        required: [text, clientMessageId],
+                        required: [clientMessageId],
                         properties:
                           {
                             text:
                               {
                                 type: string,
                                 minLength: 1,
-                                maxLength: 120,
-                                description: Только имя одного человека; допустимы до четырёх частей,
-                                дефис и апостроф,
+                                maxLength: 500,
+                                description: Объявление ведущего; для старых клиентов участника допускается одно имя,
+                              },
+                            names:
+                              {
+                                type: array,
+                                minItems: 1,
+                                maxItems: 10,
+                                uniqueItems: true,
+                                description: Имена для поминовения; не более двух списков от участника за трансляцию,
+                                items: { type: string, minLength: 1, maxLength: 120 },
                               },
                             clientMessageId: { type: string, format: uuid },
                           },
                       },
-                    example: { text: Анна Петрова, clientMessageId: 9b5c4a63-1f4a-4c85-8700-ffcbcc2a0b70 },
+                    example: { names: [Анна, Петр], clientMessageId: 9b5c4a63-1f4a-4c85-8700-ffcbcc2a0b70 },
                   },
               },
           },
@@ -969,6 +977,31 @@ paths:
                             status: { type: string, enum: [published, hidden, deleted] },
                             reason: { $ref: '#/components/schemas/Reason' },
                           },
+                      },
+                  },
+              },
+          },
+        responses: { '200': { $ref: '#/components/responses/Success' } },
+      }
+  /moderation/sessions/{sessionId}/chat-settings:
+    patch:
+      {
+        tags: [Moderation],
+        operationId: updateChatSettings,
+        parameters: [{ $ref: '#/components/parameters/SessionId' }],
+        requestBody:
+          {
+            required: true,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: object,
+                        required: [enabled, slowModeSeconds],
+                        properties:
+                          { enabled: { type: boolean }, slowModeSeconds: { type: integer, minimum: 0, maximum: 300 } },
                       },
                   },
               },

@@ -8,6 +8,7 @@ const policy = require('../policies/session-policy');
 const { media } = require('../integrations/media');
 const { enqueue, realtime } = require('./outbox');
 const guestMetrics = require('../middleware/guest-metrics');
+const { hostIsPresent } = require('./presence-service');
 
 const now = () => new Date();
 const cutoff = () => new Date(Date.now() - settings.runtime.presenceTtlSeconds * 1000);
@@ -126,6 +127,9 @@ class GuestService {
         assertGuestSession(session);
         if (!currentAdmission || currentAdmission.revokedAt || currentAdmission.expiresAt <= now()) {
           throw errors.unauthorized('GUEST_TOKEN_INVALID', 'Гостевой токен недействителен');
+        }
+        if (!(await hostIsPresent(sessionId, tx))) {
+          throw errors.conflict('HOST_NOT_PRESENT', 'Ведущий ещё не вошёл в трансляцию');
         }
 
         const stale = await tx.guestConnection.findMany({

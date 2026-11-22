@@ -45,6 +45,12 @@ router.patch(
     send(req, res, await m.moderateMessage(req.params.sessionId, req.params.messageId, req.body, req.auth)),
   ),
 );
+router.patch(
+  '/sessions/:sessionId/chat-settings',
+  asyncHandler(async (req, res) =>
+    send(req, res, await m.updateChatSettings(req.params.sessionId, req.body, req.auth)),
+  ),
+);
 router.put(
   '/sessions/:sessionId/members/:userId/ban',
   asyncHandler(async (req, res) =>

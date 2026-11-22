@@ -19,7 +19,7 @@ const errors = {
   unsupportedMedia: () => new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Неподдерживаемый тип файла'),
   notFound: (code = 'RESOURCE_NOT_FOUND', message = 'Ресурс не найден') => new AppError(404, code, message),
   conflict: (code = 'RESOURCE_CONFLICT', message = 'Конфликт состояния') => new AppError(409, code, message),
-  tooMany: () => new AppError(429, 'RATE_LIMIT_EXCEEDED', 'Слишком много запросов'),
+  tooMany: (code = 'RATE_LIMIT_EXCEEDED', message = 'Слишком много запросов') => new AppError(429, code, message),
   unavailable: (code = 'DEPENDENCY_UNAVAILABLE', message = 'Сервис временно недоступен') =>
     new AppError(503, code, message),
 };

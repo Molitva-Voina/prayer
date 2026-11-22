@@ -66,6 +66,10 @@ function sessionDetail(session, auth) {
     },
     recordingRequested: session.recordingRequested,
     transcriptionRequested: session.transcriptionRequested,
+    chatSettings: {
+      enabled: session.chatEnabled !== false,
+      slowModeSeconds: session.chatSlowModeSeconds ?? 0,
+    },
     approval: session.approval ? approval(session.approval) : null,
     integration: session.integration
       ? {
@@ -87,7 +91,11 @@ function sessionDetail(session, auth) {
         auth && String(session.createdByUserId) === auth.userId && ['DRAFT', 'SCHEDULED'].includes(session.status),
       ),
       join: Boolean(auth && ['SCHEDULED', 'LIVE'].includes(session.status)),
-      moderate: Boolean(member && ['HOST', 'MODERATOR'].includes(member.role)),
+      moderate: Boolean(
+        (member && ['HOST', 'MODERATOR'].includes(member.role)) ||
+          auth?.permissions?.has('*') ||
+          auth?.permissions?.has('prayer.moderation.manage'),
+      ),
       start: Boolean(auth && String(session.createdByUserId) === auth.userId && approvalReady && startWindowOpen),
     },
   };

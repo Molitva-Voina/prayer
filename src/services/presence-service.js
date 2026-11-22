@@ -41,4 +41,18 @@ async function presenceForSession(sessionId, client = prisma, activeSince = acti
   return result.get(sessionId.toString());
 }
 
-module.exports = { activePresenceSince, presenceBySession, presenceForSession };
+async function hostIsPresent(sessionId, client = prisma, activeSince = activePresenceSince()) {
+  return Boolean(
+    await client.sessionConnection.findFirst({
+      where: {
+        sessionId,
+        disconnectedAt: null,
+        lastSeenAt: { gte: activeSince },
+        member: { role: 'HOST', status: 'ACTIVE' },
+      },
+      select: { id: true },
+    }),
+  );
+}
+
+module.exports = { activePresenceSince, presenceBySession, presenceForSession, hostIsPresent };

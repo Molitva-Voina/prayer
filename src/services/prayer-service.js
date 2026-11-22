@@ -28,10 +28,12 @@ const { content } = require('../integrations/content');
 const { community } = require('../integrations/community');
 const { identity } = require('../integrations/identity');
 const { media } = require('../integrations/media');
+const { nameValidator } = require('../integrations/name-validator');
+const { validatePrayerNameShape } = require('../utils/prayer-name');
 const { enqueue, realtime, enqueueDomainEvent, enqueueStorageDeletion } = require('./outbox');
 const { runIdempotent } = require('./idempotency');
 const { closeGuestConnections } = require('./guest-service');
-const { presenceBySession, presenceForSession } = require('./presence-service');
+const { presenceBySession, presenceForSession, hostIsPresent } = require('./presence-service');
 
 const enumMap = (value, values, path, optional = false) => {
   const accepted = Object.fromEntries(Object.entries(values).map(([key, val]) => [key.toLowerCase(), val]));
@@ -1232,6 +1234,9 @@ class PrayerService {
       const member = session.members.find((m) => String(m.userId) === auth.userId);
       if (!member || member.status !== SessionMemberStatus.ACTIVE)
         throw errors.forbidden(member?.status === SessionMemberStatus.BANNED ? 'MEMBER_BANNED' : 'ACCESS_DENIED');
+      if (member.role !== SessionMemberRole.HOST && !(await hostIsPresent(id, tx))) {
+        throw errors.conflict('HOST_NOT_PRESENT', 'Ведущий ещё не вошёл в трансляцию');
+      }
       const created = await tx.sessionConnection.create({ data: { sessionId: id, userId: BigInt(auth.userId) } });
       await realtime(tx, session, 'presence.changed', { userId: auth.userId });
       return created;
@@ -1390,23 +1395,51 @@ class PrayerService {
   }
 
   async createMessage(sessionIdValue, body, auth) {
-    v.exact(body, ['text', 'clientMessageId']);
+    v.exact(body, ['text', 'names', 'clientMessageId']);
     const sessionId = asId(sessionIdValue, 'sessionId');
     const session = await prisma.prayerSession.findUnique({
       where: { id: sessionId },
       select: {
         status: true,
         deletedAt: true,
+        chatEnabled: true,
+        chatSlowModeSeconds: true,
         members: {
           where: { userId: BigInt(auth.userId) },
-          select: { userId: true, status: true },
+          select: { userId: true, status: true, role: true },
           take: 1,
         },
       },
     });
     if (!session) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
     policy.assertMessageAuthor(session, auth);
-    const text = v.string(body.text, 'text', { min: 1, max: 500 });
+    const member = session.members[0];
+    const mayWriteAnnouncements = [SessionMemberRole.HOST, SessionMemberRole.MODERATOR].includes(member.role);
+    let text;
+    if (mayWriteAnnouncements) {
+      if (body.names !== undefined) {
+        throw errors.badRequest('VALIDATION_FAILED', 'Ведущий отправляет обычное сообщение');
+      }
+      text = v.string(body.text, 'text', { min: 1, max: 500 });
+    } else {
+      if (!session.chatEnabled) {
+        throw errors.conflict('CHAT_DISABLED', 'Ведущий временно закрыл приём имён');
+      }
+      const rawNames = body.names === undefined ? [body.text] : body.names;
+      if (!Array.isArray(rawNames) || rawNames.length < 1 || rawNames.length > 10) {
+        throw errors.badRequest('VALIDATION_FAILED', 'За один раз можно передать от 1 до 10 имён');
+      }
+      const locallyValidated = rawNames.map((name, index) =>
+        validatePrayerNameShape(v.string(name, `names[${index}]`, { min: 1, max: 120 })),
+      );
+      const uniqueNames = new Set(locallyValidated.map((name) => name.toLocaleLowerCase('ru-RU')));
+      if (uniqueNames.size !== locallyValidated.length) {
+        throw errors.badRequest('VALIDATION_FAILED', 'Одно и то же имя нельзя передавать дважды');
+      }
+      const validatedNames = [];
+      for (const name of locallyValidated) validatedNames.push(await nameValidator.validate(name));
+      text = validatedNames.join(', ');
+    }
     const clientMessageId = v.uuid(body.clientMessageId, 'clientMessageId');
     const unique = { sessionId_userId_clientMessageId: { sessionId, userId: BigInt(auth.userId), clientMessageId } };
     const existing = await prisma.sessionMessage.findUnique({ where: unique });
@@ -1416,6 +1449,36 @@ class PrayerService {
     }
     try {
       const row = await withActor(auth.userId, async (tx) => {
+        await tx.$queryRaw`SELECT user_id FROM prayer.session_members
+          WHERE session_id = ${sessionId} AND user_id = ${BigInt(auth.userId)} FOR UPDATE`;
+        const repeated = await tx.sessionMessage.findUnique({ where: unique });
+        if (repeated) {
+          if (repeated.body !== text) throw errors.conflict('IDEMPOTENCY_CONFLICT', 'clientMessageId уже использован');
+          return repeated;
+        }
+        if (!mayWriteAnnouncements) {
+          const submissionCount = await tx.sessionMessage.count({ where: { sessionId, userId: BigInt(auth.userId) } });
+          if (submissionCount >= 2) {
+            throw errors.conflict(
+              'PRAYER_NAME_SUBMISSION_LIMIT',
+              'Имена можно передать не более двух раз за одну трансляцию',
+            );
+          }
+          if (session.chatSlowModeSeconds > 0) {
+            const previous = await tx.sessionMessage.findFirst({
+              where: { sessionId, userId: BigInt(auth.userId) },
+              orderBy: { createdAt: 'desc' },
+              select: { createdAt: true },
+            });
+            const retryAt = previous ? previous.createdAt.getTime() + session.chatSlowModeSeconds * 1000 : 0;
+            if (retryAt > Date.now()) {
+              throw errors.tooMany(
+                'CHAT_SLOW_MODE',
+                `Следующий список можно отправить через ${Math.ceil((retryAt - Date.now()) / 1000)} сек.`,
+              );
+            }
+          }
+        }
         const created = await tx.sessionMessage.create({
           data: { sessionId, userId: BigInt(auth.userId), clientMessageId, body: text },
         });
