@@ -51,6 +51,57 @@ class CommunityAdapter {
     return membership;
   }
 
+  async assertPrayerRequestCommunity(groupId, auth) {
+    if (!settings.integrations.communityBaseUrl) {
+      throw errors.unavailable('DEPENDENCY_COMMUNITY_UNAVAILABLE', 'Community Service не настроен');
+    }
+    if (!auth?.accessToken) throw errors.unauthorized();
+    try {
+      const [group, membership] = await Promise.all([
+        requestJson(settings.integrations.communityBaseUrl, `/v1/groups/${groupId}`, {
+          token: auth.accessToken,
+          timeoutMs: settings.integrations.timeoutMs,
+        }),
+        requestJson(settings.integrations.communityBaseUrl, `/v1/groups/${groupId}/membership`, {
+          token: auth.accessToken,
+          timeoutMs: settings.integrations.timeoutMs,
+        }),
+      ]);
+      if (!group || membership?.status !== 'ACTIVE') throw errors.forbidden();
+      return membership;
+    } catch (error) {
+      if ([403, 404].includes(error.dependencyStatus)) {
+        throw errors.forbidden('COMMUNITY_MEMBERSHIP_REQUIRED', 'Выберите сообщество, в котором вы состоите');
+      }
+      throw error;
+    }
+  }
+
+  async canCreatePrayer(groupId, auth) {
+    try {
+      await this.assertPrayerCreator(groupId, auth);
+      return true;
+    } catch (error) {
+      if (error.statusCode === 403 || [403, 404].includes(error.dependencyStatus)) return false;
+      throw error;
+    }
+  }
+
+  async canReviewPrayer(groupId, auth) {
+    if (!settings.integrations.communityBaseUrl || !auth?.accessToken) return false;
+    try {
+      const result = await requestJson(
+        settings.integrations.communityBaseUrl,
+        `/v1/groups/${groupId}/prayer-review-access`,
+        { token: auth.accessToken, timeoutMs: settings.integrations.timeoutMs },
+      );
+      return result?.allowed === true;
+    } catch (error) {
+      if ([403, 404].includes(error.dependencyStatus)) return false;
+      throw error;
+    }
+  }
+
   async assertOwner(groupId, auth) {
     const membership = await this.assertPrayerCreator(groupId, auth);
     if (membership.role !== 'OWNER') {

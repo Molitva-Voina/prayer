@@ -25,7 +25,7 @@ const logger = pino({
 const requestLogger = pinoHttp({
   logger,
   autoLogging: {
-    ignore: (req) => req.url?.split('?')[0] === '/health',
+    ignore: (req) => ['/health', '/ready'].includes(req.url?.split('?')[0]),
   },
   genReqId: (req) => req.id,
   serializers: {

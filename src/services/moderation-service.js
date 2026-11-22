@@ -24,6 +24,7 @@ const { enqueue, realtime } = require('./outbox');
 const { lockSession, assertRevision, assertRequest, enumMap, LEGACY_SESSION_DURATION_MS } = require('./prayer-service');
 const { runIdempotent } = require('./idempotency');
 const { identity } = require('../integrations/identity');
+const { community } = require('../integrations/community');
 const { closeGuestConnections } = require('./guest-service');
 
 const now = () => new Date();
@@ -45,6 +46,17 @@ function approvedSessionWindow(session, currentTime = now()) {
     plannedAt: currentTime,
     plannedEndAt: new Date(currentTime.getTime() + LEGACY_SESSION_DURATION_MS),
   };
+}
+
+async function canReviewSession(session, auth) {
+  if (
+    policy.hasPermission(auth, 'prayer.requests.manage') ||
+    policy.hasPermission(auth, 'prayer.sessions.manage')
+  ) return true;
+  const trustedReligiousReviewer = Boolean(auth?.verified && ['church', 'clergy'].includes(auth.accountType));
+  if (!policy.hasPermission(auth, 'prayer.requests.review') && !trustedReligiousReviewer) return false;
+  if (!session.communityId) return true;
+  return community.canReviewPrayer(String(session.communityId), auth);
 }
 
 async function prepareApprovedSession(tx, session, currentTime = now()) {
@@ -114,9 +126,17 @@ function page(rows, take, fn) {
 
 class ModerationService {
   async approvalQueue(query, auth) {
-    if (!policy.hasPermission(auth, 'prayer.requests.review') && !policy.hasPermission(auth, 'prayer.requests.manage'))
+    const trustedReligiousReviewer = Boolean(auth?.verified && ['church', 'clergy'].includes(auth.accountType));
+    if (
+      !trustedReligiousReviewer &&
+      !policy.hasPermission(auth, 'prayer.requests.review') &&
+      !policy.hasPermission(auth, 'prayer.requests.manage')
+    )
       throw errors.forbidden();
     const take = limit(query.limit);
+    const scope = query.scope === undefined
+      ? null
+      : v.enumeration(query.scope, ['community', 'global'], 'scope');
     const cursor = decodeCursor(query.cursor);
     const where = {};
     if (query.status) where.status = enumMap(query.status, ApprovalStatus, 'status');
@@ -127,15 +147,19 @@ class ModerationService {
     if (cursor) where.sessionId = { lt: id(cursor.id, 'cursor') };
     if (query.urgency)
       where.session = { urgency: enumMap(query.urgency, require('@prisma/client').SessionUrgency, 'urgency') };
+    if (scope === 'community') where.session = { ...(where.session || {}), communityId: { not: null } };
+    if (scope === 'global') where.session = { ...(where.session || {}), communityId: null };
     const rows = await prisma.sessionApproval.findMany({
       where,
       include: { session: true },
       orderBy: [{ session: { urgency: 'desc' } }, { requestedAt: 'asc' }, { sessionId: 'asc' }],
-      take: take + 1,
+      take: Math.max(take * 5, take + 1),
     });
-    const scoped = rows.filter(
-      (row) => policy.hasPermission(auth, 'prayer.requests.manage') || String(row.assignedToUserId) === auth.userId,
-    );
+    const scoped = [];
+    for (const row of rows) {
+      if (await canReviewSession(row.session, auth)) scoped.push(row);
+      if (scoped.length > take) break;
+    }
     return page(scoped, take, (row) => ({ ...presenters.approval(row), session: presenters.sessionCard(row.session) }));
   }
 
@@ -143,12 +167,7 @@ class ModerationService {
     const sessionId = id(sessionIdValue, 'sessionId');
     const session = await prisma.prayerSession.findUnique({ where: { id: sessionId }, include });
     if (!session) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
-    if (
-      String(session.approval?.assignedToUserId) !== auth.userId &&
-      !policy.hasPermission(auth, 'prayer.requests.manage') &&
-      !policy.hasPermission(auth, 'prayer.sessions.manage')
-    )
-      throw errors.forbidden();
+    if (!(await canReviewSession(session, auth))) throw errors.forbidden();
     return presenters.sessionDetail(session, auth);
   }
 
@@ -180,18 +199,18 @@ class ModerationService {
     v.exact(body, allowed);
     const sessionId = id(sessionIdValue, 'sessionId');
     const why = decision === 'APPROVED' ? null : v.reason(body.reason);
+    if (decision !== 'REVOKED') {
+      const candidate = await prisma.prayerSession.findUnique({ where: { id: sessionId }, include });
+      if (!candidate) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
+      if (!(await canReviewSession(candidate, auth))) throw errors.forbidden();
+    }
     return withActor(auth.userId, async (tx) => {
       const session = await lockSession(tx, sessionId);
       assertRevision(session, body.expectedRevision);
       assertRequest(session.approval, body.expectedRequestNumber);
-      const isAssignee = String(session.approval.assignedToUserId) === auth.userId;
       if (decision === 'REVOKED') {
         if (!policy.hasPermission(auth, 'prayer.approvals.revoke')) throw errors.forbidden();
-      } else if (
-        (!policy.hasPermission(auth, 'prayer.requests.review') || !isAssignee) &&
-        !policy.hasPermission(auth, 'prayer.requests.manage')
-      )
-        throw errors.forbidden();
+      }
       if (decision === 'APPROVED' && String(session.createdByUserId) === auth.userId)
         throw errors.forbidden('ACCESS_DENIED', 'Самоодобрение запрещено');
       if (

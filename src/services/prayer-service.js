@@ -30,6 +30,7 @@ const { identity } = require('../integrations/identity');
 const { media } = require('../integrations/media');
 const { nameValidator } = require('../integrations/name-validator');
 const { validatePrayerNameShape } = require('../utils/prayer-name');
+const { moderateUserText } = require('../utils/user-text');
 const { enqueue, realtime, enqueueDomainEvent, enqueueStorageDeletion } = require('./outbox');
 const { runIdempotent } = require('./idempotency');
 const { closeGuestConnections } = require('./guest-service');
@@ -217,6 +218,15 @@ async function assertCanDeleteSession(session, auth) {
     );
   }
 }
+
+async function canStartSession(session, auth) {
+  if (!auth) return false;
+  if (policy.hasPermission(auth, 'prayer.sessions.manage')) return true;
+  if (String(session.createdByUserId) !== auth.userId) return false;
+  if (auth.verified && ['church', 'clergy'].includes(auth.accountType)) return true;
+  if (auth.accountType !== 'layperson' || !session.communityId) return false;
+  return community.canCreatePrayer(String(session.communityId), auth);
+}
 async function notifyAffected(tx, session, reason) {
   const [members, likes] = await Promise.all([
     tx.sessionMember.findMany({
@@ -288,8 +298,8 @@ async function prayerData(body, auth, existing = null, { communityAuthorized = f
       prayerSource: source,
       prayerTextId: null,
       prayerCategoryId: null,
-      prayerNameSnapshot: v.string(customName, 'customPrayerName', { min: 1, max: 200 }),
-      prayerTextSnapshot: v.string(customText, 'customPrayerText', { min: 1, max: 100000 }),
+      prayerNameSnapshot: moderateUserText(v.string(customName, 'customPrayerName', { min: 1, max: 200 }), 'customPrayerName'),
+      prayerTextSnapshot: moderateUserText(v.string(customText, 'customPrayerText', { min: 1, max: 100000 }), 'customPrayerText'),
       prayerCategoryNameSnapshot: null,
     };
   }
@@ -310,6 +320,8 @@ async function prayerData(body, auth, existing = null, { communityAuthorized = f
 }
 function normalizeSessionBody(body, { patch = false } = {}) {
   const allowed = [
+    ...(patch ? [] : ['communityId']),
+    ...(patch ? [] : ['website']),
     'name',
     'description',
     'visibility',
@@ -331,15 +343,18 @@ function normalizeSessionBody(body, { patch = false } = {}) {
   ];
   v.exact(body, allowed);
   const result = {};
+  if (!patch && body.communityId !== undefined && body.communityId !== null) {
+    result.communityId = asId(body.communityId, 'communityId');
+  }
   if (!patch && body.startImmediately !== undefined) {
     v.boolean(body.startImmediately, 'startImmediately');
   }
   if (!patch || body.name !== undefined) {
-    result.name = v.string(body.name, 'name', { min: 1, max: 150 });
+    result.name = moderateUserText(v.string(body.name, 'name', { min: 1, max: 150 }), 'name');
   }
   if (body.description !== undefined)
-    result.description = v.string(body.description, 'description', { min: 1, max: 10000 });
-  else if (!patch) result.description = v.string(body.description, 'description', { min: 1, max: 10000 });
+    result.description = moderateUserText(v.string(body.description, 'description', { min: 1, max: 10000 }), 'description');
+  else if (!patch) result.description = moderateUserText(v.string(body.description, 'description', { min: 1, max: 10000 }), 'description');
   if (body.visibility !== undefined) {
     result.visibility =
       String(body.visibility).toLowerCase() === 'private'
@@ -505,13 +520,16 @@ class PrayerService {
     }
     const detail = presenters.sessionDetail({ ...row, ...presence }, auth);
     detail.capabilities.delete = await canDeleteSession(row, auth);
+    detail.capabilities.start = await canStartSession(row, auth);
     return detail;
   }
 
   async createSession(body, auth, key) {
+    if (body.website) throw errors.unprocessable('BOT_DETECTED', 'Запрос отклонён');
     const parsed = normalizeSessionBody(body);
     const startImmediately = body.startImmediately === true;
     assertSessionCreator(auth);
+    if (parsed.communityId) await community.assertPrayerRequestCommunity(String(parsed.communityId), auth);
     if (startImmediately && (body.plannedAt !== undefined || body.plannedEndAt !== undefined)) {
       throw errors.badRequest('VALIDATION_FAILED', 'Для немедленного запуска время определяет сервер');
     }
@@ -537,6 +555,9 @@ class PrayerService {
     const visibility =
       parsed.visibility ?? (format === SessionFormat.FAMILY ? SessionVisibility.INVITE_ONLY : SessionVisibility.PUBLIC);
     assertLegacySessionType(format, urgency, visibility);
+    if (format !== SessionFormat.REGULAR || urgency !== SessionUrgency.NORMAL) {
+      throw errors.badRequest('VALIDATION_FAILED', 'Новые запросы доступны только для обычной молитвы');
+    }
     const snapshot = await prayerData({ ...body, urgency: urgency.toLowerCase() }, auth);
     if (parsed.coverAssetId) {
       const asset = await prisma.asset.findUnique({ where: { id: parsed.coverAssetId } });
@@ -545,8 +566,7 @@ class PrayerService {
     }
     const approvalRequired = true;
     const autoApproved = creatorAutoApproved(auth);
-    const approvalReviewerId =
-      !autoApproved && scheduledOnCreate ? await resolveApprovalReviewer(auth, assignedToUserId) : null;
+    const approvalReviewerId = !autoApproved && scheduledOnCreate ? assignedToUserId : null;
     return runIdempotent(
       {
         userId: auth.userId,
@@ -825,6 +845,14 @@ class PrayerService {
   async start(sessionIdValue, body, auth) {
     v.exact(body, ['expectedRevision']);
     const id = asId(sessionIdValue, 'sessionId');
+    const candidate = await prisma.prayerSession.findUnique({ where: { id }, include: sessionInclude });
+    if (!candidate) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
+    if (!(await canStartSession(candidate, auth))) {
+      throw errors.forbidden(
+        'SESSION_START_PERMISSION_REQUIRED',
+        'Запускать молитвы могут храмы, священнослужители и назначенные ведущие сообщества',
+      );
+    }
     return withActor(auth.userId, async (tx) => {
       let session = await lockSession(tx, id);
       policy.assertHost(session, auth);
@@ -1420,7 +1448,7 @@ class PrayerService {
       if (body.names !== undefined) {
         throw errors.badRequest('VALIDATION_FAILED', 'Ведущий отправляет обычное сообщение');
       }
-      text = v.string(body.text, 'text', { min: 1, max: 500 });
+      text = moderateUserText(v.string(body.text, 'text', { min: 1, max: 500 }), 'text');
     } else {
       if (!session.chatEnabled) {
         throw errors.conflict('CHAT_DISABLED', 'Ведущий временно закрыл приём имён');
