@@ -27,9 +27,7 @@ const policy = require('../policies/session-policy');
 const { content } = require('../integrations/content');
 const { community } = require('../integrations/community');
 const { identity } = require('../integrations/identity');
-const { nameValidator } = require('../integrations/name-validator');
 const { media } = require('../integrations/media');
-const { validatePrayerNameShape } = require('../utils/prayer-name');
 const { enqueue, realtime, enqueueDomainEvent, enqueueStorageDeletion } = require('./outbox');
 const { runIdempotent } = require('./idempotency');
 const { closeGuestConnections } = require('./guest-service');
@@ -1408,7 +1406,7 @@ class PrayerService {
     });
     if (!session) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
     policy.assertMessageAuthor(session, auth);
-    const text = validatePrayerNameShape(body.text);
+    const text = v.string(body.text, 'text', { min: 1, max: 500 });
     const clientMessageId = v.uuid(body.clientMessageId, 'clientMessageId');
     const unique = { sessionId_userId_clientMessageId: { sessionId, userId: BigInt(auth.userId), clientMessageId } };
     const existing = await prisma.sessionMessage.findUnique({ where: unique });
@@ -1416,7 +1414,6 @@ class PrayerService {
       if (existing.body !== text) throw errors.conflict('IDEMPOTENCY_CONFLICT', 'clientMessageId уже использован');
       return { status: 200, data: presenters.message(existing) };
     }
-    await nameValidator.validate(text);
     try {
       const row = await withActor(auth.userId, async (tx) => {
         const created = await tx.sessionMessage.create({
