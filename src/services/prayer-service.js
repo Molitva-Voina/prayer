@@ -181,7 +181,9 @@ async function autoApprove(tx, session, auth) {
 
 function assertSessionCreator(auth) {
   const mayManageSessions = policy.hasPermission(auth, 'prayer.sessions.manage');
-  if (!['layperson', 'clergy', 'church'].includes(auth?.accountType) && !mayManageSessions) {
+  const accountType = auth?.accountType;
+  const isAdministrativeLayperson = accountType === 'layperson' && mayManageSessions;
+  if (!['layperson', 'clergy', 'church'].includes(accountType) || isAdministrativeLayperson) {
     throw errors.forbidden('SESSION_CREATOR_REQUIRED', 'Этот тип аккаунта не может создавать трансляции');
   }
 }

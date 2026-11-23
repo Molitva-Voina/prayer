@@ -121,6 +121,10 @@ test('automatic approval records its creator as the reviewer', async () => {
 
 test('legacy creators and session type matrix are enforced', () => {
   assert.doesNotThrow(() => assertSessionCreator({ ...auth(9), accountType: 'layperson' }));
+  assert.throws(
+    () => assertSessionCreator({ ...auth(9, ['prayer.sessions.manage']), accountType: 'layperson' }),
+    (error) => error.statusCode === 403 && error.code === 'SESSION_CREATOR_REQUIRED',
+  );
   assert.doesNotThrow(() => assertLegacySessionType('FAMILY', 'NORMAL', 'INVITE_ONLY'));
   assert.doesNotThrow(() => assertLegacySessionType('REGULAR', 'SOS', 'PUBLIC'));
   assert.doesNotThrow(() => assertLegacySessionType('REGULAR', 'NORMAL', 'PUBLIC'));

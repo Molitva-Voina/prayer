@@ -106,10 +106,14 @@ test('session creation supports legacy layperson, clergy and church accounts', (
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'church', verified: true }));
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'clergy', verified: false }));
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'layperson', verified: true, permissions: new Set() }));
-  assert.doesNotThrow(() =>
-    assertSessionCreator({ accountType: 'layperson', permissions: new Set(['prayer.sessions.manage']) }),
+  assert.throws(
+    () => assertSessionCreator({ accountType: 'layperson', permissions: new Set(['prayer.sessions.manage']) }),
+    (error) => error.statusCode === 403 && error.code === 'SESSION_CREATOR_REQUIRED',
   );
-  assert.doesNotThrow(() => assertSessionCreator({ accountType: 'layperson', permissions: new Set(['*']) }));
+  assert.throws(
+    () => assertSessionCreator({ accountType: 'layperson', permissions: new Set(['*']) }),
+    (error) => error.statusCode === 403 && error.code === 'SESSION_CREATOR_REQUIRED',
+  );
   assert.throws(
     () => assertSessionCreator({ accountType: 'service', verified: true, permissions: new Set() }),
     (error) => error.statusCode === 403 && error.code === 'SESSION_CREATOR_REQUIRED',
