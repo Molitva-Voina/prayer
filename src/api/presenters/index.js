@@ -1,6 +1,12 @@
 const { toJsonSafe } = require('../../utils/json');
+const settings = require('../../config/settings');
 
 const lower = (value) => (typeof value === 'string' ? value.toLowerCase() : value);
+const guestCapacity = (session) => {
+  const limit = settings.runtime.guestCapacityPerSession;
+  const used = session._count?.guestConnections ?? session.guestOnlineCount ?? 0;
+  return { limit, used, remaining: Math.max(0, limit - used) };
+};
 const base = (session) => ({
   id: String(session.id),
   communityId: session.communityId ? String(session.communityId) : null,
@@ -70,6 +76,7 @@ function sessionDetail(session, auth) {
       enabled: session.chatEnabled !== false,
       slowModeSeconds: session.chatSlowModeSeconds ?? 0,
     },
+    guestCapacity: guestCapacity(session),
     approval: session.approval ? approval(session.approval) : null,
     integration: session.integration
       ? {
@@ -143,6 +150,7 @@ function publicSessionDetail(session) {
       text: session.prayerTextSnapshot,
       categoryName: session.prayerCategoryNameSnapshot,
     },
+    guestCapacity: guestCapacity(session),
     capabilities: { guestListen: session.status === 'LIVE' },
   };
 }
