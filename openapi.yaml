@@ -93,6 +93,30 @@ paths:
       parameters:
         - { name: q, in: query, schema: { type: string, minLength: 1, maxLength: 150 } }
       responses: { '200': { $ref: '#/components/responses/Success' }, '401': { $ref: '#/components/responses/Error' } }
+  /sessions/notifications/inbox:
+    get:
+      tags: [Sessions]
+      operationId: listMyInAppNotifications
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '401': { $ref: '#/components/responses/Error' } }
+  /sessions/notifications/read-all:
+    post:
+      tags: [Sessions]
+      operationId: markAllInAppNotificationsRead
+      responses: { '200': { $ref: '#/components/responses/Success' }, '401': { $ref: '#/components/responses/Error' } }
+  /sessions/notifications/{notificationId}/read:
+    post:
+      tags: [Sessions]
+      operationId: markInAppNotificationRead
+      parameters:
+        - { name: notificationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        {
+          '200': { $ref: '#/components/responses/Success' },
+          '401': { $ref: '#/components/responses/Error' },
+          '404': { $ref: '#/components/responses/Error' },
+        }
   /sessions/{sessionId}:
     parameters: [{ $ref: '#/components/parameters/SessionId' }]
     get:

@@ -1,0 +1,21 @@
+/// Durable notification shown to an authenticated user inside the web application.
+/// Delivery channels such as mobile push can reuse the same domain notification later.
+model InAppNotification {
+  id               String    @id(map: "in_app_notifications_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  recipientUserId  BigInt    @map("recipient_user_id") @db.BigInt
+  type             String    @db.VarChar(80)
+  title            String    @db.VarChar(200)
+  body             String    @db.Text
+  actionUrl        String?   @map("action_url") @db.VarChar(500)
+  payload          Json      @default("{}") @db.JsonB
+  deduplicationKey String    @map("deduplication_key") @db.VarChar(250)
+  readAt           DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(6)
+
+  @@unique([deduplicationKey], map: "in_app_notifications_deduplication_key_key")
+  @@index([recipientUserId, createdAt(sort: Desc)], map: "idx_in_app_notifications_recipient")
+  @@index([recipientUserId, readAt, createdAt(sort: Desc)], map: "idx_in_app_notifications_inbox")
+  @@map("in_app_notifications")
+  @@schema("prayer")
+}

@@ -12,7 +12,7 @@ test(
     try {
       await prisma.$executeRawUnsafe(`TRUNCATE prayer.rate_limit_buckets, prayer.api_commands, prayer.inbox_events,
       prayer.outbox, prayer.reports, prayer.media_jobs, prayer.session_messages, prayer.speaker_requests,
-      prayer.guest_connections, prayer.guest_admissions, prayer.session_connections, prayer.session_likes, prayer.session_invitations, prayer.session_integrations,
+      prayer.in_app_notifications, prayer.guest_connections, prayer.guest_admissions, prayer.session_connections, prayer.session_likes, prayer.session_invitations, prayer.session_integrations,
       prayer.session_approvals, prayer.session_members, prayer.moderation_events, prayer.prayer_sessions,
       prayer.assets, prayer.identity_subject_states RESTART IDENTITY CASCADE`);
       const token = 'a-secure-test-token-with-more-than-128-bits';

@@ -18,7 +18,7 @@ test('runtime migrations add durable runtime, upload-session and ownership bound
     const tables = await db.query(
       "SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema='prayer' AND table_type='BASE TABLE'",
     );
-    assert.equal(tables.rows[0].count, 23);
+    assert.equal(tables.rows[0].count, 24);
     const mediaResultColumns = await db.query(
       "SELECT column_name FROM information_schema.columns WHERE table_schema='prayer' AND table_name='media_jobs' AND column_name IN ('result_url','transcription_text') ORDER BY column_name",
     );

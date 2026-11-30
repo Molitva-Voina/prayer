@@ -413,10 +413,10 @@ async function deadlines() {
       });
     });
 }
-async function reminders() {
+async function reminders(database = prisma) {
   const from = now();
-  const to = new Date(Date.now() + 15 * 60000);
-  const sessions = await prisma.prayerSession.findMany({
+  const to = new Date(Date.now() + 5 * 60000);
+  const sessions = await database.prayerSession.findMany({
     where: {
       status: SessionStatus.SCHEDULED,
       plannedAt: { gt: from, lte: to },
@@ -425,24 +425,43 @@ async function reminders() {
     include: { likes: true },
   });
   for (const session of sessions)
-    await prisma.$transaction(async (tx) => {
+    await database.$transaction(async (tx) => {
       const recipients = new Set([String(session.createdByUserId), ...session.likes.map((x) => String(x.userId))]);
       for (const recipient of recipients) {
-        try {
-          await enqueue(tx, {
-            sessionId: session.id,
+        const owner = recipient === String(session.createdByUserId);
+        const notificationKey = `session:${session.id}:revision:${session.contentRevision}:reminder5:user:${recipient}`;
+        await tx.inAppNotification.upsert({
+          where: { deduplicationKey: notificationKey },
+          update: {},
+          create: {
             recipientUserId: BigInt(recipient),
-            topic: 'prayer.notification.reminder',
-            key: `session:${session.id}:revision:${session.contentRevision}:reminder15:user:${recipient}`,
+            type: 'prayer.session-reminder',
+            title: owner ? 'Ваша молитва скоро начнётся' : 'Скоро начнётся молитва',
+            body: owner
+              ? `Ваша молитва «${session.name}» начнётся через 5 минут.`
+              : `Молитва «${session.name}», на которую вы подписались, начнётся через 5 минут.`,
+            actionUrl: `/sessions/${session.id}`,
             payload: {
               sessionId: String(session.id),
               contentRevision: session.contentRevision,
               plannedAt: session.plannedAt,
+              audience: owner ? 'owner' : 'interested',
             },
-          });
-        } catch (error) {
-          if (error.code !== 'P2002') throw error;
-        }
+            deduplicationKey: notificationKey,
+            expiresAt: new Date(session.plannedAt.getTime() + 30 * 86400000),
+          },
+        });
+        await enqueue(tx, {
+          sessionId: session.id,
+          recipientUserId: BigInt(recipient),
+          topic: 'prayer.notification.reminder',
+          key: notificationKey,
+          payload: {
+            sessionId: String(session.id),
+            contentRevision: session.contentRevision,
+            plannedAt: session.plannedAt,
+          },
+        });
       }
     });
 }
@@ -508,6 +527,7 @@ async function cleanupOrphanAssets() {
     if (!removed) continue;
   }
   await prisma.rateLimitBucket.deleteMany({ where: { expiresAt: { lt: now() } } });
+  await prisma.inAppNotification.deleteMany({ where: { expiresAt: { lt: now() } } });
   await prisma.apiCommand.deleteMany({ where: { expiresAt: { lt: now() }, state: { not: 'processing' } } });
   const admissionCutoff = new Date(Date.now() - settings.runtime.guestAdmissionRetentionSeconds * 1000);
   const expiredAdmissions = await prisma.guestAdmission.findMany({

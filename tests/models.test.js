@@ -27,10 +27,11 @@ const expected = {
   GuestAdmission: 'guest_admissions',
   GuestConnection: 'guest_connections',
   AssetUploadSession: 'asset_upload_sessions',
+  InAppNotification: 'in_app_notifications',
 };
 test('all runtime models match their SQL tables and only have internal relations', () => {
   const models = Prisma.dmmf.datamodel.models;
-  assert.equal(models.length, 21);
+  assert.equal(models.length, 22);
   for (const model of models) {
     assert.equal(model.dbName, expected[model.name]);
     const delegate = model.name[0].toLowerCase() + model.name.slice(1);
@@ -53,7 +54,7 @@ test('one model per file and full migration is retained', () => {
     assert.ok(found.length <= 1);
     count += found.length;
   }
-  assert.equal(count, 21);
+  assert.equal(count, 22);
   const sql = fs.readFileSync(path.join(folder, 'migrations/20260904000000_init_prayer/migration.sql'), 'utf8');
   assert.doesNotMatch(sql, /REFERENCES\s+(?:identity|content)\./i);
   assert.match(sql, /DEFERRABLE INITIALLY DEFERRED/);

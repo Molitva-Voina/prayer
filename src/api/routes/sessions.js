@@ -13,6 +13,7 @@ const { sha256 } = require('../../utils/crypto');
 const { optionalGuestChallenge } = require('../../middleware/guest-challenge');
 const guestMetrics = require('../../middleware/guest-metrics');
 const { publicReadRateLimits } = require('../../middleware/public-read-rate-limit');
+const { inAppNotificationService } = require('../../services/in-app-notification-service');
 
 const router = express.Router();
 const userKey = (req) => req.auth?.userId;
@@ -93,6 +94,23 @@ router.get(
   '/reviewers',
   requireAuth,
   asyncHandler(async (req, res) => send(req, res, await s.listReviewers(req.query, req.auth))),
+);
+router.get(
+  '/notifications/inbox',
+  requireAuth,
+  asyncHandler(async (req, res) => send(req, res, await inAppNotificationService.list(req.query, req.auth))),
+);
+router.post(
+  '/notifications/read-all',
+  requireAuth,
+  asyncHandler(async (req, res) => send(req, res, await inAppNotificationService.markAllRead(req.auth))),
+);
+router.post(
+  '/notifications/:notificationId/read',
+  requireAuth,
+  asyncHandler(async (req, res) =>
+    send(req, res, await inAppNotificationService.markRead(req.params.notificationId, req.auth)),
+  ),
 );
 router.get(
   '/:sessionId',
