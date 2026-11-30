@@ -9,6 +9,21 @@ const templateCodes = Object.freeze({
   'prayer.notification.approval_decided': 'prayer.approval-decided',
 });
 
+const templateVariableNames = Object.freeze({
+  'prayer.notification.reminder': ['sessionId', 'contentRevision', 'plannedAt'],
+  'prayer.notification.session_changed': ['sessionId', 'contentRevision', 'reason'],
+  'prayer.notification.approval_requested': ['sessionId', 'contentRevision', 'requestNumber'],
+  'prayer.notification.approval_decided': ['sessionId', 'contentRevision', 'requestNumber', 'decision', 'reason'],
+});
+
+function templateVariablesFor(topic, payload) {
+  const names = templateVariableNames[topic];
+  if (!names) throw new Error('Unsupported notification topic');
+  const missing = names.find((name) => payload?.[name] === undefined || payload[name] === null);
+  if (missing) throw new Error(`Notification payload is missing ${missing}`);
+  return Object.fromEntries(names.map((name) => [name, payload[name]]));
+}
+
 function emailFromTarget(target) {
   if (typeof target?.email === 'string') return target.email;
   const channel = target?.channels?.find((item) => item?.type === 'email' || item?.channel === 'email');
@@ -21,6 +36,7 @@ class NotificationAdapter {
     if (!email) return;
     const templateCode = templateCodes[event.topic];
     if (!templateCode) throw new Error('Unsupported notification topic');
+    const variables = templateVariablesFor(event.topic, event.payload);
     return requestJson(settings.integrations.notificationsBaseUrl, '/internal/v1/deliveries', {
       method: 'POST',
       token: settings.auth.identityServicePrivateKey
@@ -32,7 +48,7 @@ class NotificationAdapter {
         recipient: { email },
         templateCode,
         locale: event.deliveryTarget.locale ?? 'ru',
-        variables: event.payload,
+        variables,
         requestedBy: 'prayer',
       },
       timeoutMs: settings.integrations.timeoutMs,
@@ -40,4 +56,10 @@ class NotificationAdapter {
     });
   }
 }
-module.exports = { NotificationAdapter, notifications: new NotificationAdapter(), templateCodes, emailFromTarget };
+module.exports = {
+  NotificationAdapter,
+  notifications: new NotificationAdapter(),
+  templateCodes,
+  templateVariablesFor,
+  emailFromTarget,
+};

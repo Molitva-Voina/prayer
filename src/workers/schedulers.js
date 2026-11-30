@@ -252,7 +252,13 @@ async function expireApprovals() {
         recipientUserId: current.session.createdByUserId,
         topic: 'prayer.notification.approval_decided',
         key: `session:${item.sessionId}:request:${current.requestNumber}:expired`,
-        payload: { sessionId: String(item.sessionId), decision: 'expired', requestNumber: current.requestNumber },
+        payload: {
+          sessionId: String(item.sessionId),
+          contentRevision: current.session.contentRevision,
+          decision: 'expired',
+          requestNumber: current.requestNumber,
+          reason: current.reason ?? 'approval_timeout',
+        },
       });
     });
 }

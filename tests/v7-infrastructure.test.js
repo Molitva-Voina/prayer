@@ -152,7 +152,12 @@ test('Notifications receives the canonical command with service idempotency', as
         eventId: '5d9f9314-e022-4dd8-8f03-91599dd59671',
         topic: 'prayer.notification.reminder',
         deliveryTarget: { enabled: true, email: 'user@example.org', locale: 'ru' },
-        payload: { sessionId: '7', plannedAt: '2026-09-08T12:00:00.000Z' },
+        payload: {
+          version: 1,
+          sessionId: '7',
+          contentRevision: 3,
+          plannedAt: '2026-09-08T12:00:00.000Z',
+        },
       },
       '5d9f9314-e022-4dd8-8f03-91599dd59671',
     );
@@ -161,6 +166,12 @@ test('Notifications receives the canonical command with service idempotency', as
     assert.equal(seen[0].body.requestedBy, 'prayer');
     assert.equal(seen[0].body.channel, 'email');
     assert.equal(seen[0].body.html, undefined);
+    assert.deepEqual(seen[0].body.variables, {
+      sessionId: '7',
+      contentRevision: 3,
+      plannedAt: '2026-09-08T12:00:00.000Z',
+    });
+    assert.equal(seen[0].body.variables.version, undefined);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
