@@ -1,8 +1,8 @@
 const { prisma } = require('../api/models');
 const { errors } = require('../errors/app-error');
 
-function databaseRateLimit({ name, limit, windowSeconds, key, onRejected }) {
-  return async (req, _res, next) => {
+function databaseRateLimit({ name, limit, windowSeconds, key, onRejected, errorCode, errorMessage }) {
+  return async (req, res, next) => {
     try {
       const identity = key(req);
       if (!identity) return next();
@@ -17,7 +17,10 @@ function databaseRateLimit({ name, limit, windowSeconds, key, onRejected }) {
       });
       if (bucket.count > limit) {
         onRejected?.(req);
-        throw errors.tooMany();
+        const remainingMs = windowStart.getTime() + windowSeconds * 1000 - Date.now();
+        const retryAfter = Math.max(1, Math.ceil(remainingMs / 1000));
+        res.set('Retry-After', String(retryAfter));
+        throw errors.tooMany(errorCode, errorMessage);
       }
       return next();
     } catch (error) {

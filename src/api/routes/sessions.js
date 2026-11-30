@@ -12,6 +12,7 @@ const { guestService } = require('../../services/guest-service');
 const { sha256 } = require('../../utils/crypto');
 const { optionalGuestChallenge } = require('../../middleware/guest-challenge');
 const guestMetrics = require('../../middleware/guest-metrics');
+const { publicReadRateLimits } = require('../../middleware/public-read-rate-limit');
 
 const router = express.Router();
 const userKey = (req) => req.auth?.userId;
@@ -80,6 +81,7 @@ const guestMediaLimit = databaseRateLimit({
 
 router.get(
   '/',
+  ...publicReadRateLimits,
   asyncHandler(async (req, res) => paged(req, res, await s.listSessions(req.query, req.auth))),
 );
 router.get(
@@ -94,6 +96,7 @@ router.get(
 );
 router.get(
   '/:sessionId',
+  ...publicReadRateLimits,
   asyncHandler(async (req, res) => send(req, res, await s.getSession(req.params.sessionId, req.auth))),
 );
 router.post(

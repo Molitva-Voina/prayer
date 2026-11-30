@@ -192,6 +192,10 @@ module.exports = {
     guestAdmissionRetentionSeconds: int(process.env.GUEST_ADMISSION_RETENTION_SECONDS, 86400, 300),
   },
   rateLimits: {
+    publicReadsGuestPerMinute: int(process.env.RATE_PUBLIC_READS_GUEST_PER_MINUTE, 90, 1),
+    publicReadsIpPerMinute: int(process.env.RATE_PUBLIC_READS_IP_PER_MINUTE, 600, 1),
+    publicSearchesGuestPerMinute: int(process.env.RATE_PUBLIC_SEARCHES_GUEST_PER_MINUTE, 20, 1),
+    publicReadsAuthenticatedPerMinute: int(process.env.RATE_PUBLIC_READS_AUTHENTICATED_PER_MINUTE, 300, 1),
     messagesPerMinute: int(process.env.RATE_MESSAGES_PER_MINUTE, 30, 1),
     sessionsPerHour: int(process.env.RATE_SESSIONS_PER_HOUR, 10, 1),
     redeemUserPerMinute: int(process.env.RATE_REDEEM_USER_PER_MINUTE, 10, 1),

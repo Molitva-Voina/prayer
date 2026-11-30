@@ -5,6 +5,7 @@ const { assetService } = require('../../services/asset-service');
 const { multipartFile } = require('../../middleware/multipart');
 const { requireAuth } = require('../../middleware/auth');
 const { send } = require('../controllers/respond');
+const { publicReadRateLimits } = require('../../middleware/public-read-rate-limit');
 
 const router = express.Router();
 router.post(
@@ -31,6 +32,7 @@ if (settings.runtime.legacyDirectAssetUploadEnabled) {
 }
 router.get(
   '/:assetId/url',
+  ...publicReadRateLimits,
   asyncHandler(async (req, res) => send(req, res, await assetService.url(req.params.assetId, req.auth))),
 );
 module.exports = router;

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const policy = require('../src/policies/session-policy');
 const presenters = require('../src/api/presenters');
+const publicReadRateLimit = require('../src/middleware/public-read-rate-limit');
 const {
   explicitApprovalRequired,
   approvalWaivedForCreator,
@@ -23,6 +24,18 @@ const session = (visibility, members = []) => ({
   status: 'SCHEDULED',
   deletedAt: null,
   members,
+});
+
+test('public read limits separate browser, IP, search and authenticated identities', () => {
+  const guestHeaders = { 'x-guest-session-id': '755d0b4a-2c2f-4ad4-8c15-a17f78b97240' };
+  const guest = { auth: null, headers: guestHeaders, ip: '192.0.2.8', query: {} };
+  assert.equal(publicReadRateLimit.guestReadKey(guest), guestHeaders['x-guest-session-id']);
+  assert.equal(publicReadRateLimit.guestIpKey(guest), '192.0.2.8');
+  assert.equal(publicReadRateLimit.guestSearchKey(guest), null);
+  assert.equal(publicReadRateLimit.guestSearchKey({ ...guest, query: { q: 'молитва' } }), guestHeaders['x-guest-session-id']);
+  assert.equal(publicReadRateLimit.authenticatedReadKey({ auth: { userId: '42' } }), '42');
+  assert.equal(publicReadRateLimit.guestReadKey({ ...guest, auth: { userId: '42' } }), null);
+  assert.equal(publicReadRateLimit.guestReadKey({ ...guest, params: { sessionId: 'not-a-number' } }), null);
 });
 
 test('anonymous access is limited to public safe reading', () => {

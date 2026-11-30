@@ -45,11 +45,12 @@ app.use(
       'Content-Type',
       'Authorization',
       'X-Guest-Token',
+      'X-Guest-Session-ID',
       'X-Guest-Challenge',
       'X-Request-ID',
       'Idempotency-Key',
     ],
-    exposedHeaders: ['X-Request-ID'],
+    exposedHeaders: ['X-Request-ID', 'Retry-After'],
   }),
 );
 app.use('/internal/v1', internalRoutes);
