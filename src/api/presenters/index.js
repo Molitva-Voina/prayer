@@ -112,8 +112,6 @@ function publicSessionCard(session) {
   const memberOnlineCount = session.memberOnlineCount ?? 0;
   return {
     id: String(session.id),
-    owner: { userId: String(session.createdByUserId) },
-    ownerUserId: String(session.createdByUserId),
     communityId: session.communityId ? String(session.communityId) : null,
     name: session.name,
     description: session.description,

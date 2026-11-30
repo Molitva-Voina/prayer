@@ -1692,12 +1692,6 @@ components:
               properties: { requestId: { type: string, format: uuid }, nextCursor: { type: [string, 'null'] } },
             },
         }
-    SessionOwner:
-      type: object
-      additionalProperties: false
-      required: [userId]
-      properties:
-        userId: { $ref: '#/components/schemas/BigIntId' }
     PrayerSnapshot:
       type: object
       additionalProperties: false
@@ -1723,8 +1717,6 @@ components:
       required:
         [
           id,
-          owner,
-          ownerUserId,
           communityId,
           name,
           description,
@@ -1744,8 +1736,6 @@ components:
         ]
       properties:
         id: { $ref: '#/components/schemas/BigIntId' }
-        owner: { $ref: '#/components/schemas/SessionOwner' }
-        ownerUserId: { $ref: '#/components/schemas/BigIntId' }
         communityId: { type: [string, 'null'], pattern: '^[1-9][0-9]*$' }
         name: { type: string }
         description: { type: string }

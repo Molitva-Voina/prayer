@@ -196,7 +196,7 @@ test('anonymous presenter is an explicit whitelist without internal or personal 
   assert.equal(dto.onlineCount, 3);
   assert.deepEqual(dto.guestCapacity, { limit: 30, used: 1, remaining: 29 });
   assert.equal(dto.prayerTextId, '11');
-  for (const field of ['createdByUserId', 'contentRevision', 'approval', 'integration', 'me', 'recordingRequested']) {
+  for (const field of ['createdByUserId', 'owner', 'ownerUserId', 'contentRevision', 'approval', 'integration', 'me', 'recordingRequested']) {
     assert.equal(Object.hasOwn(dto, field), false, field);
   }
 });
