@@ -4,6 +4,7 @@ const { getServiceToken } = require('../identity-service-token');
 
 const templateCodes = Object.freeze({
   'prayer.notification.reminder': 'prayer.session-reminder',
+  'prayer.notification.session_started': 'prayer.session-started',
   'prayer.notification.session_changed': 'prayer.session-changed',
   'prayer.notification.approval_requested': 'prayer.approval-requested',
   'prayer.notification.approval_decided': 'prayer.approval-decided',
@@ -11,6 +12,7 @@ const templateCodes = Object.freeze({
 
 const templateVariableNames = Object.freeze({
   'prayer.notification.reminder': ['sessionId', 'contentRevision', 'plannedAt'],
+  'prayer.notification.session_started': ['sessionId', 'contentRevision', 'startedAt'],
   'prayer.notification.session_changed': ['sessionId', 'contentRevision', 'reason'],
   'prayer.notification.approval_requested': ['sessionId', 'contentRevision', 'requestNumber'],
   'prayer.notification.approval_decided': ['sessionId', 'contentRevision', 'requestNumber', 'decision', 'reason'],

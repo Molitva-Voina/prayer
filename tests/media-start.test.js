@@ -15,6 +15,8 @@ const startedSession = () => {
   const plannedEndAt = new Date(Date.now() + 60 * 60_000);
   return {
     id: 5n,
+    createdByUserId: 10n,
+    name: 'Тестовая молитва',
     eventSubjectId: '20000000-0000-4000-8000-000000000005',
     status: 'SCHEDULED',
     contentRevision: 3,
@@ -51,6 +53,8 @@ const transactionFixture = (session) => {
       },
     },
     mediaJob: { upsert: async () => assert.fail('recording should not be started') },
+    sessionLike: { findMany: async () => [] },
+    inAppNotification: { upsert: async ({ create }) => create },
     outboxEvent: {
       upsert: async ({ create }) => {
         outboxEvents.push(create);
@@ -96,6 +100,7 @@ test('successful room preparation immediately starts a scheduled prayer', async 
   assert.equal(fixture.sessionUpdates[0].status, 'LIVE');
   assert.ok(fixture.sessionUpdates[0].startedAt instanceof Date);
   assert.deepEqual(fixture.outboxEvents.map((event) => event.topic).sort(), [
+    'prayer.notification.session_started',
     'prayer.realtime.changed',
     'prayer.session.started.v1',
   ]);

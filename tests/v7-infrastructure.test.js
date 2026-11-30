@@ -176,3 +176,21 @@ test('Notifications receives the canonical command with service idempotency', as
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Notifications maps a session start to the start email template', async () => {
+  const { templateCodes, templateVariablesFor } = require('../src/integrations/notifications');
+  assert.equal(templateCodes['prayer.notification.session_started'], 'prayer.session-started');
+  assert.deepEqual(
+    templateVariablesFor('prayer.notification.session_started', {
+      version: 1,
+      sessionId: '45',
+      contentRevision: 4,
+      startedAt: '2026-11-30T20:00:00.000Z',
+    }),
+    {
+      sessionId: '45',
+      contentRevision: 4,
+      startedAt: '2026-11-30T20:00:00.000Z',
+    },
+  );
+});

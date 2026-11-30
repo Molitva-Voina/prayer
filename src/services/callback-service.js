@@ -14,6 +14,7 @@ const { enqueue, realtime, enqueueDomainEvent } = require('./outbox');
 const { closeGuestConnections } = require('./guest-service');
 const { recordOperationalMetric } = require('../middleware/metrics');
 const settings = require('../config/settings');
+const { notifySessionStarted } = require('./session-notification-service');
 
 const TRANSCRIPTION_MAX_CHARS = 1_000_000;
 
@@ -358,6 +359,7 @@ class CallbackService {
               `event:session:${started.id}:revision:${started.contentRevision}:started`,
               { startedAt: started.startedAt },
             );
+            await notifySessionStarted(tx, started);
             if (session.recordingRequested) {
               const job = await tx.mediaJob.upsert({
                 where: { idempotencyKey: `session:${sessionId}:recording:1` },

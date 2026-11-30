@@ -12,6 +12,7 @@ const { identity } = require('../integrations/identity');
 const { closeGuestConnections } = require('../services/guest-service');
 const { enqueue, realtime, enqueueDomainEvent } = require('../services/outbox');
 const { recordOperationalMetric } = require('../middleware/metrics');
+const { notifySessionStarted } = require('../services/session-notification-service');
 
 const now = () => new Date();
 
@@ -62,6 +63,7 @@ async function activatePreparedRoom(tx, { sessionId, expectedRevision, room }) {
     `event:session:${started.id}:revision:${started.contentRevision}:started`,
     { startedAt },
   );
+  await notifySessionStarted(tx, started);
   if (current.recordingRequested) {
     const job = await tx.mediaJob.upsert({
       where: { idempotencyKey: `session:${current.id}:recording:1` },
