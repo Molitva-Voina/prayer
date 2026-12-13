@@ -506,7 +506,7 @@ class CallbackService {
       const lockedInbox = await tx.inboxEvent.findUnique({ where: { id: inbox.row.id } });
       if (lockedInbox.state === 'processed') return lockedInbox.result ?? { accepted: true, duplicate: true };
       const apply = async () => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(${userId})`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${userId})`;
         const current = await tx.identitySubjectState.findUnique({ where: { userId } });
         if (current && current.version >= version) return { accepted: true, stale: true };
         const { blocked, deleted } = nextIdentityState(env.type, current);

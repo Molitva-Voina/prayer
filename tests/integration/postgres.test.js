@@ -192,3 +192,30 @@ test(
     assert.equal(restored[1].automaticScheduleKey, original[0].automaticScheduleKey);
   },
 );
+
+test(
+  'identity events complete the inbox transaction under a PostgreSQL advisory lock',
+  { skip: !enabled },
+  async () => {
+    const { randomUUID } = require('node:crypto');
+    const { callbackService } = require('../../src/services/callback-service');
+    const { prisma } = require('../../src/api/models');
+    const event = {
+      eventId: randomUUID(),
+      type: 'account.created',
+      occurredAt: new Date().toISOString(),
+      userId: '779101',
+      version: '1',
+    };
+    try {
+      assert.equal((await callbackService.identity(event)).accepted, true);
+      assert.equal((await callbackService.identity(event)).accepted, true);
+      const row = await prisma.inboxEvent.findUnique({
+        where: { source_eventId: { source: 'identity', eventId: event.eventId } },
+      });
+      assert.equal(row.state, 'processed');
+    } finally {
+      await prisma.$disconnect();
+    }
+  },
+);
