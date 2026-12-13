@@ -101,6 +101,25 @@ test('automatic community schedule resolves a weekly window in its own timezone'
   assert.match(occurrences[0].key, /community:17:window:31:start:/);
 });
 
+test('a weekly prayer keeps its text and group visibility and gets a new occurrence next week', () => {
+  const { automaticOccurrences } = require('../src/workers/schedulers');
+  const plan = {
+    groupId: '23',
+    groupName: 'Приход',
+    ownerUserId: '7',
+    groupType: 'INVITE_ONLY',
+    timezone: 'Europe/Moscow',
+    windows: [{ id: '31', weekday: 1, startMinute: 1430, endMinute: 1440, prayerTextId: '18' }],
+  };
+  const [first] = automaticOccurrences(plan, new Date('2026-12-14T20:50:00Z'));
+  const [next] = automaticOccurrences(plan, new Date('2026-12-21T20:50:00Z'));
+  assert.equal(first.prayerTextId, '18');
+  assert.equal(first.visibility, 'INVITE_ONLY');
+  assert.equal(first.plannedEndAt.toISOString(), '2026-12-14T21:00:00.000Z');
+  assert.notEqual(first.key, next.key);
+  assert.deepEqual(automaticOccurrences(plan, first.plannedEndAt), []);
+});
+
 test('session creation supports legacy layperson, clergy and church accounts', () => {
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'clergy', verified: true }));
   assert.doesNotThrow(() => assertSessionCreator({ accountType: 'church', verified: true }));

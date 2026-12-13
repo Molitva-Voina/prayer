@@ -14,6 +14,8 @@ const { enqueue, realtime, enqueueDomainEvent } = require('../services/outbox');
 const { recordOperationalMetric } = require('../middleware/metrics');
 const { notifySessionStarted } = require('../services/session-notification-service');
 
+const { confirmAutomaticStart } = require('./schedulers');
+
 const now = () => new Date();
 
 async function activatePreparedRoom(tx, { sessionId, expectedRevision, room }) {
@@ -163,6 +165,7 @@ class OutboxWorker {
         );
         return;
       }
+      if (!(await confirmAutomaticStart(session))) return;
       const result = await this.media.createRoom(
         event.sessionId,
         { plannedAt: session.plannedAt, plannedEndAt: session.plannedEndAt },
@@ -222,7 +225,10 @@ class OutboxWorker {
       return;
     }
     if (event.topic === 'prayer.media.reconcile') {
-      const integration = await this.prisma.sessionIntegration.findUnique({ where: { sessionId: event.sessionId } });
+      const integration = await this.prisma.sessionIntegration.findUnique({
+        where: { sessionId: event.sessionId },
+        include: { session: true },
+      });
       if (!integration?.mediaRoomExternalId) return;
       const result =
         integration.status === 'CREATING' && integration.mediaCredentials
@@ -234,6 +240,7 @@ class OutboxWorker {
           : await this.media.getRoomState(integration.mediaRoomExternalId);
       const state = String(result.status ?? '').toLowerCase();
       if (state === 'ready') {
+        await confirmAutomaticStart(integration.session);
         const transition = await this.prisma.$transaction((tx) =>
           activatePreparedRoom(tx, { sessionId: event.sessionId, room: result }),
         );

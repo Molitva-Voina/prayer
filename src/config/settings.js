@@ -104,6 +104,7 @@ module.exports = {
     timeoutMs: int(process.env.EXTERNAL_TIMEOUT_MS, 5000, 100),
     nameValidatorBaseUrl: process.env.NAME_VALIDATOR_BASE_URL ?? '',
     nameValidatorTimeoutMs: int(process.env.NAME_VALIDATOR_TIMEOUT_MS, 750, 100),
+    communityAudience: process.env.COMMUNITY_SERVICE_AUDIENCE ?? 'community-internal',
     communityBaseUrl: resolveAlias('COMMUNITY_BASE_URL', 'COMMUNITY_URL'),
     contentBaseUrl: resolveAlias('CONTENT_BASE_URL', 'CONTENT_URL'),
     contentToken: process.env.CONTENT_SERVICE_TOKEN ?? '',

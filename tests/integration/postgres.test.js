@@ -137,3 +137,58 @@ test(
     }
   },
 );
+
+test(
+  'concurrent weekly workers queue one broadcast and recheck a disabled schedule before opening media',
+  { skip: !enabled },
+  async (t) => {
+    const { prisma } = require('../../src/api/models');
+    const { community } = require('../../src/integrations/community');
+    const { content } = require('../../src/integrations/content');
+    const { syncAutomaticCommunitySchedules } = require('../../src/workers/schedulers');
+    const { OutboxWorker } = require('../../src/workers/outbox-worker');
+    const groupId = String(Date.now());
+    const plan = {
+      groupId,
+      groupName: 'Приход',
+      groupType: 'PUBLIC',
+      ownerUserId: '51',
+      timezone: 'Europe/Moscow',
+      windows: [{ id: '32', weekday: 1, startMinute: 950, endMinute: 970, prayerTextId: '18' }],
+    };
+    t.after(() => prisma.$disconnect());
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-14T12:50:00Z') });
+    let active = true;
+    t.mock.method(community, 'listAutomaticPrayerSchedules', async () => (active ? [plan] : []));
+    t.mock.method(content, 'prayerSnapshot', async () => ({
+      prayerTextId: 18n,
+      prayerNameSnapshot: 'Акафист',
+      prayerTextSnapshot: 'Текст молитвы',
+    }));
+    const sessions = () =>
+      prisma.prayerSession.findMany({ where: { communityId: BigInt(groupId) }, orderBy: { id: 'asc' } });
+    await Promise.all([syncAutomaticCommunitySchedules(), syncAutomaticCommunitySchedules()]);
+    await syncAutomaticCommunitySchedules();
+    const original = await sessions();
+    assert.equal(original.length, 1);
+    assert.equal(original[0].prayerTextSnapshot, 'Текст молитвы');
+    const commands = await prisma.outboxEvent.findMany({
+      where: { sessionId: original[0].id, topic: 'prayer.media.prepare' },
+    });
+    assert.equal(commands.length, 1);
+
+    active = false;
+    const worker = new OutboxWorker({
+      media: { createRoom: async () => assert.fail('disabled prayer opened a room') },
+    });
+    await worker.process(commands[0]);
+    assert.equal((await sessions())[0].status, 'CANCELLED');
+
+    active = true;
+    await syncAutomaticCommunitySchedules();
+    const restored = await sessions();
+    assert.equal(restored.length, 2);
+    assert.equal(restored[1].status, 'SCHEDULED');
+    assert.equal(restored[1].automaticScheduleKey, original[0].automaticScheduleKey);
+  },
+);

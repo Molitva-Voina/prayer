@@ -2,15 +2,22 @@ const settings = require('../../config/settings');
 const { errors } = require('../../errors/app-error');
 const { requestJson } = require('../http-client');
 
+const { getServiceToken } = require('../identity-service-token');
+
 class CommunityAdapter {
-  async listAutomaticPrayerSchedules() {
+  async listAutomaticPrayerSchedules(groupId) {
     if (!settings.integrations.communityBaseUrl) {
       throw errors.unavailable('DEPENDENCY_COMMUNITY_UNAVAILABLE', 'Community Service не настроен');
     }
-    const schedules = await requestJson(settings.integrations.communityBaseUrl, '/v1/automatic-prayer-schedules', {
+    const path =
+      '/internal/v1/automatic-prayer-schedules' + (groupId == null ? '' : '?groupId=' + encodeURIComponent(groupId));
+    const schedules = await requestJson(settings.integrations.communityBaseUrl, path, {
+      token: getServiceToken(settings.integrations.communityAudience, ['community.schedules.read']),
       timeoutMs: settings.integrations.timeoutMs,
     });
-    return Array.isArray(schedules) ? schedules : [];
+    if (!Array.isArray(schedules))
+      throw errors.unavailable('DEPENDENCY_COMMUNITY_UNAVAILABLE', 'Некорректный ответ сервиса сообществ');
+    return schedules;
   }
 
   async assertPrayerCreator(groupId, auth) {

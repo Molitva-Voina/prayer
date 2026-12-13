@@ -1,5 +1,6 @@
 const { ApprovalStatus, SessionStatus, SessionUrgency, DeliveryStatus, MediaRoomStatus } = require('@prisma/client');
-const { createHash } = require('node:crypto');
+const { content } = require('../integrations/content');
+const { logger } = require('../config/logger');
 const settings = require('../config/settings');
 const { prisma, withActor } = require('../api/models');
 const { community } = require('../integrations/community');
@@ -53,11 +54,6 @@ function automaticScheduleKey(groupId, windowId, plannedAt) {
   return `community:${groupId}:window:${windowId}:start:${plannedAt.toISOString()}`;
 }
 
-function deterministicUuid(value) {
-  const hash = createHash('sha256').update(value).digest('hex');
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-}
-
 function automaticOccurrences(config, currentTime = now()) {
   const dates = new Map();
   for (const offset of [-1, 0, 1]) {
@@ -90,6 +86,8 @@ function automaticOccurrences(config, currentTime = now()) {
         groupName: String(config.groupName),
         ownerUserId: String(config.ownerUserId),
         windowId: String(window.id),
+        prayerTextId: window.prayerTextId == null ? null : String(window.prayerTextId),
+        visibility: config.groupType === 'PUBLIC' ? 'PUBLIC' : 'INVITE_ONLY',
         label: window.label == null ? null : String(window.label),
         plannedAt: startAt,
         plannedEndAt: endAt,
@@ -100,78 +98,145 @@ function automaticOccurrences(config, currentTime = now()) {
   return occurrences;
 }
 
-async function syncAutomaticCommunitySchedules() {
-  const configurations = await community.listAutomaticPrayerSchedules();
-  const currentTime = now();
-  const occurrences = configurations.flatMap((config) => automaticOccurrences(config, currentTime));
-  const expectedKeys = new Set(occurrences.map((occurrence) => occurrence.key));
+function matchesScheduledSession(occurrence, session) {
+  return (
+    occurrence?.key === session.automaticScheduleKey &&
+    occurrence.visibility === session.visibility &&
+    occurrence.ownerUserId === String(session.createdByUserId)
+  );
+}
 
+async function cancelPendingAutomaticSession(session) {
+  await prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${session.id} FOR UPDATE`;
+    if (!rows.length) return;
+    const current = await tx.prayerSession.findUnique({ where: { id: session.id } });
+    if (
+      !current ||
+      current.status !== SessionStatus.SCHEDULED ||
+      current.automaticScheduleKey !== session.automaticScheduleKey
+    )
+      return;
+    const cancelledAt = now();
+    const cancelled = await tx.prayerSession.update({
+      where: { id: current.id },
+      data: {
+        status: SessionStatus.CANCELLED,
+        automaticScheduleKey: null,
+        cancelledAt,
+        cancellationReason: 'automatic_schedule_disabled_or_changed',
+      },
+    });
+    await realtime(tx, cancelled, 'session.cancelled', { reason: 'schedule-change' });
+    await enqueueDomainEvent(
+      tx,
+      cancelled,
+      'prayer.session.cancelled.v1',
+      `event:session:${cancelled.id}:revision:${cancelled.contentRevision}:cancelled`,
+      { cancelledAt, reasonCode: 'schedule-change' },
+    );
+  });
+}
+
+// A media command may have waited in the outbox since the last scheduler pass.
+async function confirmAutomaticStart(session) {
+  if (!session?.automaticScheduleKey || session.status !== SessionStatus.SCHEDULED) return true;
+  const [config] = await community.listAutomaticPrayerSchedules(session.communityId);
+  if (config && automaticOccurrences(config).some((occurrence) => matchesScheduledSession(occurrence, session)))
+    return true;
+  await cancelPendingAutomaticSession(session);
+  return false;
+}
+
+async function syncAutomaticCommunitySchedules() {
+  const currentTime = now();
   const pending = await prisma.prayerSession.findMany({
     where: {
       automaticScheduleKey: { not: null },
       status: SessionStatus.SCHEDULED,
       plannedEndAt: { gt: currentTime },
     },
-    select: { id: true, automaticScheduleKey: true },
+    select: { id: true, automaticScheduleKey: true, visibility: true, createdByUserId: true },
   });
+  const configurations = await community.listAutomaticPrayerSchedules();
+  const occurrences = configurations.flatMap((config) => automaticOccurrences(config, currentTime));
+  const expected = new Map(occurrences.map((occurrence) => [occurrence.key, occurrence]));
   for (const session of pending) {
-    if (expectedKeys.has(session.automaticScheduleKey)) continue;
-    await prisma.$transaction(async (tx) => {
-      const rows =
-        await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${session.id} FOR UPDATE SKIP LOCKED`;
-      if (!rows.length) return;
-      const current = await tx.prayerSession.findUnique({ where: { id: session.id } });
-      if (!current || current.status !== SessionStatus.SCHEDULED || !current.automaticScheduleKey) return;
-      const cancelledAt = now();
-      const cancelled = await tx.prayerSession.update({
-        where: { id: current.id },
-        data: {
-          status: SessionStatus.CANCELLED,
-          cancelledAt,
-          cancellationReason: 'automatic_schedule_disabled_or_changed',
-        },
-      });
-      await realtime(tx, cancelled, 'session.cancelled', { reason: 'schedule-change' });
-      await enqueueDomainEvent(
-        tx,
-        cancelled,
-        'prayer.session.cancelled.v1',
-        `event:session:${cancelled.id}:revision:${cancelled.contentRevision}:cancelled`,
-        { cancelledAt, reasonCode: 'schedule-change' },
-      );
-    });
+    if (!matchesScheduledSession(expected.get(session.automaticScheduleKey), session))
+      await cancelPendingAutomaticSession(session);
   }
 
+  const readyKeys = [];
+  let failed = false;
   for (const occurrence of occurrences) {
-    await withActor(occurrence.ownerUserId, async (tx) => {
-      const existing = await tx.prayerSession.findUnique({ where: { automaticScheduleKey: occurrence.key } });
-      if (existing) return;
-      const fallbackName = `Молитва сообщества «${occurrence.groupName}»`;
-      const name = (occurrence.label || fallbackName).slice(0, 150);
-      const created = await tx.prayerSession.create({
-        data: {
-          createdByUserId: BigInt(occurrence.ownerUserId),
-          communityId: BigInt(occurrence.groupId),
-          clientRequestKey: deterministicUuid(occurrence.key),
-          automaticScheduleKey: occurrence.key,
-          automaticScheduleWindowId: BigInt(occurrence.windowId),
-          status: SessionStatus.SCHEDULED,
-          name,
-          description: `Автоматическая молитва по расписанию сообщества «${occurrence.groupName}».`,
-          approvalRequired: false,
-          plannedAt: occurrence.plannedAt,
-          plannedEndAt: occurrence.plannedEndAt,
-        },
-      });
-      await enqueueDomainEvent(
-        tx,
-        created,
-        'prayer.session.scheduled.v1',
-        `event:session:${created.id}:revision:${created.contentRevision}:scheduled`,
-        { plannedAt: created.plannedAt, plannedEndAt: created.plannedEndAt },
+    try {
+      await ensureAutomaticSession(occurrence);
+      readyKeys.push(occurrence.key);
+    } catch (error) {
+      failed = true;
+      logger.error(
+        { groupId: occurrence.groupId, windowId: occurrence.windowId, code: error.code },
+        'automatic_prayer_schedule_failed',
       );
-    });
+    }
   }
+  if (readyKeys.length) await autoStartScheduled(prisma, readyKeys);
+  if (failed) throw new Error('Some automatic prayer sessions could not be scheduled');
+}
+
+async function ensureAutomaticSession(occurrence) {
+  const where = { automaticScheduleKey: occurrence.key };
+  const existing = await prisma.prayerSession.findUnique({ where, select: { status: true, cancellationReason: true } });
+  if (existing && existing.cancellationReason !== 'automatic_schedule_disabled_or_changed') return;
+  const snapshot = occurrence.prayerTextId ? await content.prayerSnapshot(occurrence.prayerTextId) : {};
+  await withActor(occurrence.ownerUserId, async (tx) => {
+    // All workers serialize this community/start, including a replacement of the same slot.
+    const slot = 'community-prayer:' + occurrence.groupId + ':' + occurrence.plannedAt.toISOString();
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${slot}, 0))`;
+    const current = await tx.prayerSession.findUnique({ where });
+    if (current) {
+      if (
+        current.status !== SessionStatus.CANCELLED ||
+        current.cancellationReason !== 'automatic_schedule_disabled_or_changed'
+      )
+        return;
+      await tx.prayerSession.update({ where, data: { automaticScheduleKey: null } });
+    }
+    const alreadyStarted = await tx.prayerSession.findFirst({
+      where: {
+        communityId: BigInt(occurrence.groupId),
+        plannedAt: occurrence.plannedAt,
+        automaticScheduleWindowId: { not: null },
+        status: { in: [SessionStatus.LIVE, SessionStatus.FINISHED] },
+      },
+    });
+    if (alreadyStarted || occurrence.plannedEndAt <= now()) return;
+    const fallbackName = `Молитва сообщества «${occurrence.groupName}»`;
+    const name = (occurrence.label || snapshot.prayerNameSnapshot || fallbackName).slice(0, 150);
+    const created = await tx.prayerSession.create({
+      data: {
+        createdByUserId: BigInt(occurrence.ownerUserId),
+        communityId: BigInt(occurrence.groupId),
+        ...snapshot,
+        visibility: occurrence.visibility,
+        automaticScheduleKey: occurrence.key,
+        automaticScheduleWindowId: BigInt(occurrence.windowId),
+        status: SessionStatus.SCHEDULED,
+        name,
+        description: `Автоматическая молитва по расписанию сообщества «${occurrence.groupName}».`,
+        approvalRequired: false,
+        plannedAt: occurrence.plannedAt,
+        plannedEndAt: occurrence.plannedEndAt,
+      },
+    });
+    await enqueueDomainEvent(
+      tx,
+      created,
+      'prayer.session.scheduled.v1',
+      `event:session:${created.id}:revision:${created.contentRevision}:scheduled`,
+      { plannedAt: created.plannedAt, plannedEndAt: created.plannedEndAt },
+    );
+  });
 }
 async function recoverLeases() {
   await prisma.outboxEvent.updateMany({
@@ -262,11 +327,12 @@ async function expireApprovals() {
       });
     });
 }
-async function autoStartScheduled(database = prisma) {
+async function autoStartScheduled(database = prisma, automaticKeys = null) {
   const currentTime = now();
   const sessions = await database.prayerSession.findMany({
     where: {
       status: SessionStatus.SCHEDULED,
+      automaticScheduleKey: automaticKeys ? { in: automaticKeys } : null,
       urgency: { not: SessionUrgency.SOS },
       plannedAt: { lte: currentTime },
       plannedEndAt: { gt: currentTime },
@@ -326,7 +392,7 @@ async function autoStartScheduled(database = prisma) {
         await enqueue(tx, {
           sessionId: current.id,
           topic: 'prayer.media.prepare',
-          key: `session:${current.id}:revision:${current.contentRevision}:prepare-recovery`,
+          key: `session:${current.id}:revision:${current.contentRevision}:${current.automaticScheduleKey ? 'prepare' : 'prepare-recovery'}`,
           payload: {
             sessionId: String(current.id),
             contentRevision: current.contentRevision,
@@ -584,4 +650,5 @@ module.exports = {
   cleanupOrphanAssets,
   cleanupUploads,
   automaticOccurrences,
+  confirmAutomaticStart,
 };
