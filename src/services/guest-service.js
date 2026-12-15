@@ -38,6 +38,7 @@ async function enqueueRevoke(tx, connection, reason) {
       mediaAccessVersion: { increment: 1 },
     },
   });
+  if (reason !== 'admission_revoked' && !media.capabilities.revokeConnection) return updated;
   await enqueue(tx, {
     sessionId: connection.sessionId,
     topic: 'prayer.media.guest_connection_revoked',
@@ -279,10 +280,11 @@ class GuestService {
       !session ||
       session.deletedAt ||
       session.status !== SessionStatus.LIVE ||
-      admission?.revokedAt ||
-      admission?.expiresAt <= now()
+      !admission ||
+      admission.revokedAt ||
+      admission.expiresAt <= now() ||
+      current.lastSeenAt < cutoff()
     ) {
-      await media.revokeConnection(connection.id).catch(() => {});
       throw errors.conflict('GUEST_CONNECTION_CLOSED', 'Гостевое соединение закрыто');
     }
     if (!integration?.mediaCredentials || integration.status !== 'READY') {

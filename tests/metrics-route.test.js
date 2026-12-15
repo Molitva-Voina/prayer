@@ -16,7 +16,12 @@ test('/metrics bypasses user Identity and requires the monitoring bearer', async
   prisma.mediaJob.count = async () => 0;
   prisma.sessionApproval.count = async () => 0;
   prisma.assetUploadSession.count = async () => 0;
-  prisma.$queryRaw = async () => [{ value: 1n }];
+  prisma.metricCounter.findMany = async () => [
+    { name: 'broker_confirm_failures', value: 4n },
+    { name: 'guest_connections_expired', value: 1n },
+  ];
+  prisma.$queryRaw = async ([sql]) =>
+    sql.includes('max(delivered_at)') ? [{ failed: 2n, acknowledged: 123n }] : [{ value: 1n }];
   const app = require('../src/app');
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -32,6 +37,10 @@ test('/metrics bypasses user Identity and requires the monitoring bearer', async
     assert.match(valid.headers.get('content-type'), /^text\/plain/);
     assert.match(valid.headers.get('cache-control'), /no-store/);
     const body = await valid.text();
+    assert.match(body, /prayer_broker_confirm_failures_total 4\n/);
+    assert.match(body, /prayer_guest_connections_expired_total 1\n/);
+    assert.match(body, /prayer_outbox_failed 2\n/);
+    assert.match(body, /prayer_outbox_last_ack_timestamp_seconds 123\n/);
     for (const series of [
       'prayer_guest_connections_active',
       'prayer_guest_sessions_active',

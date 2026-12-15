@@ -59,10 +59,31 @@ async function publicProjection(row, sessionId) {
 async function subscribe(req, res, next) {
   try {
     const sessionId = v.id(req.params.sessionId, 'sessionId');
-    const load = () => prisma.prayerSession.findUnique({ where: { id: sessionId }, include: { members: true } });
+    const load = () =>
+      prisma.prayerSession.findUnique({
+        where: { id: sessionId },
+        include: { members: req.auth ? { where: { userId: BigInt(req.auth.userId) } } : false },
+      });
     const session = await load();
     if (!session) throw errors.notFound('SESSION_NOT_FOUND', 'Сессия не найдена');
     policy.assertRead(session, req.auth);
+    const topic = 'prayer.realtime.changed';
+    const lastId = req.headers?.['last-event-id'];
+    const resume =
+      typeof lastId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(lastId)
+        ? await prisma.outboxEvent.findFirst({
+            where: { sessionId, topic, id: lastId, streamPosition: { not: null } },
+            select: { streamPosition: true },
+          })
+        : null;
+    const anchor =
+      resume ??
+      (await prisma.outboxEvent.findFirst({
+        where: { sessionId, topic, streamPosition: { not: null } },
+        orderBy: { streamPosition: 'desc' },
+        select: { streamPosition: true },
+      }));
+    if (res.destroyed) return;
     res.status(200);
     res.set({
       'content-type': 'text/event-stream; charset=utf-8',
@@ -72,23 +93,29 @@ async function subscribe(req, res, next) {
     });
     res.flushHeaders?.();
     clients.add(res);
-    write(res, {
-      eventId: `resync-${Date.now()}`,
-      type: 'resync.required',
-      sessionId: String(sessionId),
-      occurredAt: new Date().toISOString(),
-      data: {},
-    });
-    let after = new Date();
+    if (!resume) {
+      write(res, {
+        eventId: `resync-${Date.now()}`,
+        type: 'resync.required',
+        sessionId: String(sessionId),
+        occurredAt: new Date().toISOString(),
+        data: {},
+      });
+    }
+    let after = anchor?.streamPosition ?? 0n;
+    let polling = false;
     let closed = false;
-    req.on('close', () => {
+    const cleanup = () => {
       closed = true;
       clients.delete(res);
       clearInterval(timer);
       clearInterval(heartbeat);
-    });
+    };
+    res.once('close', cleanup);
+    res.once('finish', cleanup);
     const poll = async () => {
-      if (closed) return;
+      if (closed || polling || res.writableNeedDrain) return;
+      polling = true;
       try {
         const current = await load();
         if (!current || !policy.mayRead(current, req.auth)) {
@@ -102,11 +129,12 @@ async function subscribe(req, res, next) {
           return res.end();
         }
         const rows = await prisma.outboxEvent.findMany({
-          where: { sessionId, topic: 'prayer.realtime.changed', createdAt: { gt: after } },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          where: { sessionId, topic, streamPosition: { gt: after } },
+          orderBy: { streamPosition: 'asc' },
           take: 100,
         });
         for (const row of rows) {
+          if (closed || res.writableNeedDrain) break;
           const payload = row.payload ?? {};
           const projected = ['presence.changed', 'member.updated', 'access.revoked'].includes(payload.type)
             ? await publicProjection(row, sessionId)
@@ -121,7 +149,7 @@ async function subscribe(req, res, next) {
               occurredAt: row.createdAt.toISOString(),
               data: projected.data,
             });
-          after = row.createdAt;
+          after = row.streamPosition;
         }
       } catch (error) {
         req.log?.error(
@@ -132,11 +160,13 @@ async function subscribe(req, res, next) {
           },
           'SSE poll failed',
         );
+      } finally {
+        polling = false;
       }
     };
     const timer = setInterval(poll, 1000);
     const heartbeat = setInterval(() => {
-      if (!closed) res.write(': heartbeat\n\n');
+      if (!closed && !res.writableNeedDrain) res.write(': heartbeat\n\n');
     }, 15000);
     timer.unref?.();
     heartbeat.unref?.();

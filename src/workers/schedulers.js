@@ -1,4 +1,6 @@
+const { ensureTranscriptionJob } = require('../services/transcription-job');
 const { ApprovalStatus, SessionStatus, SessionUrgency, DeliveryStatus, MediaRoomStatus } = require('@prisma/client');
+const { media } = require('../integrations/media');
 const { content } = require('../integrations/content');
 const { logger } = require('../config/logger');
 const settings = require('../config/settings');
@@ -54,7 +56,22 @@ function automaticScheduleKey(groupId, windowId, plannedAt) {
   return `community:${groupId}:window:${windowId}:start:${plannedAt.toISOString()}`;
 }
 
-function automaticOccurrences(config, currentTime = now()) {
+// Unchanged groups retain the same object between deltas. Reuse timezone
+// calculations while still checking the moving ten-minute window every minute.
+const forecasts = new WeakMap();
+function forecast(config, time) {
+  const hour = 3600000;
+  let cached = forecasts.get(config);
+  if (!cached || time < cached.from || time - cached.from >= hour) {
+    cached = { from: time, windows: automaticOccurrences(config, time, hour + AUTOMATIC_LOOKAHEAD_MS) };
+    forecasts.set(config, cached);
+  }
+  return cached.windows.filter(
+    (slot) => slot.plannedEndAt > time && slot.plannedAt.getTime() <= time.getTime() + AUTOMATIC_LOOKAHEAD_MS,
+  );
+}
+
+function automaticOccurrences(config, currentTime = now(), horizon = AUTOMATIC_LOOKAHEAD_MS) {
   const dates = new Map();
   for (const offset of [-1, 0, 1]) {
     const parts = localDateParts(new Date(currentTime.getTime() + offset * 86400000), config.timezone);
@@ -80,7 +97,7 @@ function automaticOccurrences(config, currentTime = now()) {
         },
         config.timezone,
       );
-      if (endAt <= currentTime || startAt.getTime() > currentTime.getTime() + AUTOMATIC_LOOKAHEAD_MS) continue;
+      if (endAt <= currentTime || startAt.getTime() > currentTime.getTime() + horizon) continue;
       occurrences.push({
         groupId: String(config.groupId),
         groupName: String(config.groupName),
@@ -106,8 +123,8 @@ function matchesScheduledSession(occurrence, session) {
   );
 }
 
-async function cancelPendingAutomaticSession(session) {
-  await prisma.$transaction(async (tx) => {
+async function cancelPendingAutomaticSession(session, database = prisma) {
+  await database.$transaction(async (tx) => {
     const rows = await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${session.id} FOR UPDATE`;
     if (!rows.length) return;
     const current = await tx.prayerSession.findUnique({ where: { id: session.id } });
@@ -139,12 +156,12 @@ async function cancelPendingAutomaticSession(session) {
 }
 
 // A media command may have waited in the outbox since the last scheduler pass.
-async function confirmAutomaticStart(session) {
+async function confirmAutomaticStart(session, database = prisma) {
   if (!session?.automaticScheduleKey || session.status !== SessionStatus.SCHEDULED) return true;
   const [config] = await community.listAutomaticPrayerSchedules(session.communityId);
   if (config && automaticOccurrences(config).some((occurrence) => matchesScheduledSession(occurrence, session)))
     return true;
-  await cancelPendingAutomaticSession(session);
+  await cancelPendingAutomaticSession(session, database);
   return false;
 }
 
@@ -156,21 +173,50 @@ async function syncAutomaticCommunitySchedules() {
       status: SessionStatus.SCHEDULED,
       plannedEndAt: { gt: currentTime },
     },
-    select: { id: true, automaticScheduleKey: true, visibility: true, createdByUserId: true },
+    select: {
+      id: true,
+      automaticScheduleKey: true,
+      visibility: true,
+      createdByUserId: true,
+      communityId: true,
+      status: true,
+    },
   });
-  const configurations = await community.listAutomaticPrayerSchedules();
-  const occurrences = configurations.flatMap((config) => automaticOccurrences(config, currentTime));
+  const { items: configurations, full, changed, bytes } = await community.scheduleSnapshot();
+  const occurrences = configurations.flatMap((config) => forecast(config, currentTime));
+  logger.info(
+    {
+      groups: configurations.length,
+      windows: configurations.reduce((n, c) => n + c.windows.length, 0),
+      bytes,
+      full,
+      changed,
+      elapsedMs: Date.now() - currentTime.getTime(),
+    },
+    'prayer_schedule_snapshot',
+  );
   const expected = new Map(occurrences.map((occurrence) => [occurrence.key, occurrence]));
   for (const session of pending) {
     if (!matchesScheduledSession(expected.get(session.automaticScheduleKey), session))
-      await cancelPendingAutomaticSession(session);
+      await confirmAutomaticStart(session);
   }
 
+  const existing = new Set(
+    (
+      await prisma.prayerSession.findMany({
+        where: {
+          automaticScheduleKey: { in: [...expected.keys()] },
+          OR: [{ cancellationReason: null }, { cancellationReason: { not: 'automatic_schedule_disabled_or_changed' } }],
+        },
+        select: { automaticScheduleKey: true },
+      })
+    ).map((row) => row.automaticScheduleKey),
+  );
   const readyKeys = [];
   let failed = false;
   for (const occurrence of occurrences) {
     try {
-      await ensureAutomaticSession(occurrence);
+      if (!existing.has(occurrence.key)) await ensureAutomaticSession(occurrence);
       readyKeys.push(occurrence.key);
     } catch (error) {
       failed = true;
@@ -186,8 +232,6 @@ async function syncAutomaticCommunitySchedules() {
 
 async function ensureAutomaticSession(occurrence) {
   const where = { automaticScheduleKey: occurrence.key };
-  const existing = await prisma.prayerSession.findUnique({ where, select: { status: true, cancellationReason: true } });
-  if (existing && existing.cancellationReason !== 'automatic_schedule_disabled_or_changed') return;
   const snapshot = occurrence.prayerTextId ? await content.prayerSnapshot(occurrence.prayerTextId) : {};
   await withActor(occurrence.ownerUserId, async (tx) => {
     // All workers serialize this community/start, including a replacement of the same slot.
@@ -256,7 +300,7 @@ async function cleanupPresence() {
         where: { id: connection.id, disconnectedAt: null, lastSeenAt: { lt: cutoff } },
         data: { disconnectedAt: now(), disconnectReason: 'heartbeat_timeout' },
       });
-      if (changed.count)
+      if (changed.count && media.capabilities.revokeConnection)
         await enqueue(tx, {
           sessionId: connection.sessionId,
           topic: 'prayer.media.connection_revoked',
@@ -332,7 +376,7 @@ async function autoStartScheduled(database = prisma, automaticKeys = null) {
   const sessions = await database.prayerSession.findMany({
     where: {
       status: SessionStatus.SCHEDULED,
-      automaticScheduleKey: automaticKeys ? { in: automaticKeys } : null,
+      ...(automaticKeys ? { automaticScheduleKey: { in: automaticKeys } } : {}),
       urgency: { not: SessionUrgency.SOS },
       plannedAt: { lte: currentTime },
       plannedEndAt: { gt: currentTime },
@@ -537,6 +581,43 @@ async function reminders(database = prisma) {
       }
     });
 }
+// Older reconciliation runs could mark a transcript running without ever publishing its request.
+async function recoverUnsentTranscriptions(cutoff) {
+  const orphaned = await prisma.$queryRaw`
+    SELECT j.id, j.session_id AS "sessionId"
+    FROM prayer.media_jobs j
+    JOIN prayer.media_jobs r ON r.id = j.source_job_id AND r.session_id = j.session_id
+    JOIN prayer.prayer_sessions s ON s.id = j.session_id
+    WHERE j.kind = 'transcription' AND j.status = 'running' AND j.attempt_count = 0
+      AND j.updated_at < ${cutoff} AND s.deleted_at IS NULL AND s.transcription_requested
+      AND r.kind = 'recording' AND r.status = 'succeeded' AND r.result_storage_key ~ '^/getRecord/[^/]+$'
+      AND NOT EXISTS (SELECT 1 FROM prayer.outbox o
+        WHERE o.deduplication_key = 'transcription-job:' || j.id::text || ':requested:v1')
+    ORDER BY j.updated_at, j.id LIMIT 50`;
+  for (const { id, sessionId } of orphaned) {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${sessionId} FOR UPDATE`;
+      const job = await tx.mediaJob.findUnique({ where: { id }, include: { sourceJob: true, session: true } });
+      if (
+        !job ||
+        job.status !== 'RUNNING' ||
+        job.updatedAt >= cutoff ||
+        job.session.deletedAt ||
+        !job.session.transcriptionRequested ||
+        job.sourceJob?.status !== 'SUCCEEDED'
+      )
+        return;
+      await ensureTranscriptionJob(tx, {
+        sessionId,
+        sourceJobId: job.sourceJobId,
+        provider: job.provider,
+        externalJobId: job.externalJobId,
+        recordingPath: job.sourceJob.resultStorageKey,
+      });
+    });
+  }
+}
+
 async function reconcileMedia() {
   const cutoff = new Date(Date.now() - 60000);
   const rooms = await prisma.sessionIntegration.findMany({
@@ -563,7 +644,12 @@ async function reconcileMedia() {
     }
   }
   const jobs = await prisma.mediaJob.findMany({
-    where: { kind: 'RECORDING', status: 'RUNNING', updatedAt: { lt: cutoff } },
+    where: {
+      kind: 'RECORDING',
+      OR: [{ status: 'RUNNING' }, { status: 'QUEUED', externalJobId: { not: null } }],
+      updatedAt: { lt: cutoff },
+    },
+    orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
     take: 100,
   });
   for (const job of jobs) {
@@ -580,6 +666,7 @@ async function reconcileMedia() {
       if (error.code !== 'P2002') throw error;
     }
   }
+  await recoverUnsentTranscriptions(cutoff);
 }
 async function cleanupOrphanAssets() {
   const cutoff = new Date(Date.now() - 24 * 3600000);
@@ -600,7 +687,7 @@ async function cleanupOrphanAssets() {
   }
   await prisma.rateLimitBucket.deleteMany({ where: { expiresAt: { lt: now() } } });
   await prisma.inAppNotification.deleteMany({ where: { expiresAt: { lt: now() } } });
-  await prisma.apiCommand.deleteMany({ where: { expiresAt: { lt: now() }, state: { not: 'processing' } } });
+  await prisma.apiCommand.deleteMany({ where: { expiresAt: { lt: now() } } });
   const admissionCutoff = new Date(Date.now() - settings.runtime.guestAdmissionRetentionSeconds * 1000);
   const expiredAdmissions = await prisma.guestAdmission.findMany({
     where: {
@@ -647,6 +734,7 @@ module.exports = {
   deadlines,
   reminders,
   reconcileMedia,
+  recoverUnsentTranscriptions,
   cleanupOrphanAssets,
   cleanupUploads,
   automaticOccurrences,

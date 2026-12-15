@@ -46,7 +46,7 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
     if (req.url === '/getRoomList')
       return res.end(JSON.stringify({ status: 'success', roomList: [{ roomID: 314, active: true }] }));
     if (req.url === '/checkRecord') return res.end(JSON.stringify({ status: 'success', link: '/getRecord/hash-314' }));
-    if (['/deleteRoom', '/startRecord', '/stopRecord'].includes(req.url)) {
+    if (req.url === '/deleteRoom') {
       return res.end(JSON.stringify({ status: 'success' }));
     }
     res.statusCode = 404;
@@ -105,8 +105,7 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
       applied: false,
       reconnectRequired: true,
     });
-    await media.startRecording('314', plannedEndAt);
-    await media.stopRecording('314', false);
+    assert.deepEqual(media.capabilities, { recording: 'observe', revokeConnection: false });
     await media.finishRoom('314');
     assert.deepEqual(
       seen.map((x) => x.url),
@@ -118,13 +117,11 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
         '/createRoom',
         '/getRoomList',
         '/checkRecord',
-        '/startRecord',
-        '/stopRecord',
         '/deleteRoom',
       ],
     );
     const mediaRequests = seen.filter((x) =>
-      ['/createRoom', '/getRoomList', '/checkRecord', '/startRecord', '/stopRecord', '/deleteRoom'].includes(x.url),
+      ['/createRoom', '/getRoomList', '/checkRecord', '/deleteRoom'].includes(x.url),
     );
     assert.ok(mediaRequests.every((x) => x.method === 'POST' && x.authorization === undefined));
     assert.ok(mediaRequests.every((x) => x.body.pass === 'media-secret'));
@@ -132,16 +129,6 @@ test('Identity, Content and media adapters use isolated service contracts', asyn
       pass: 'media-secret',
       timeStart: 2000000000,
       timeStop: 2000003600,
-    });
-    assert.deepEqual(mediaRequests.find((x) => x.url === '/startRecord').body, {
-      pass: 'media-secret',
-      roomID: 314,
-      timeStop: 2000003600,
-    });
-    assert.deepEqual(mediaRequests.find((x) => x.url === '/stopRecord').body, {
-      pass: 'media-secret',
-      roomID: 314,
-      needClose: false,
     });
     assert.deepEqual(mediaRequests.at(-1).body, { pass: 'media-secret', roomID: 314 });
   } finally {

@@ -14,24 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22.14.0
-          package-manager-cache: false
-      - name: Verify Prayer
-        run: |
-          corepack enable
-          corepack prepare pnpm@10.15.1 --activate
-          pnpm install --frozen-lockfile
-          DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build pnpm db:generate
-          pnpm lint
-          pnpm test
+    uses: ./.github/workflows/verify-service.yml
 
   deploy:
     if: github.event_name == 'workflow_dispatch'
@@ -65,7 +48,7 @@ jobs:
           set -Eeuo pipefail
           ssh_args=(-i "$HOME/.ssh/deploy_key" -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes)
           ssh "${ssh_args[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash -s -- '$DEPLOY_ROOT' '$SERVICE_NAME' '$GITHUB_SHA' '$GITHUB_REF_NAME'" <<'REMOTE'
+            "bash -s -- '$DEPLOY_ROOT' '$SERVICE_NAME' '$GITHUB_SHA' '$GITHUB_REF_NAME' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT'" <<'REMOTE'
           set -Eeuo pipefail
           deploy_root="$1"; service="$2"; commit_sha="$3"; ref_name="$4"
           repo_dir="$deploy_root/repositories/$service"
@@ -76,6 +59,8 @@ jobs:
           mkdir -p "$deploy_root/state"
           exec 9>"$deploy_root/state/deploy.lock"
           flock -w 900 9
+          export GITHUB_SHA="$commit_sha" GITHUB_RUN_ID="$5" GITHUB_RUN_ATTEMPT="$6"
+          source "$deploy_root/state/service-inventory.sh"
           [[ -z "$(git -C "$repo_dir" status --porcelain --untracked-files=all)" ]] || {
             echo "Repository contains local changes: $repo_dir" >&2
             exit 1
@@ -88,5 +73,6 @@ jobs:
           "${compose[@]}" config --quiet
           "${compose[@]}" up -d --build --remove-orphans --wait --wait-timeout 300
           "${compose[@]}" ps
+          snapshot_service verified
           printf '%s\n' "$commit_sha" > "$deploy_root/state/$service.sha"
           REMOTE

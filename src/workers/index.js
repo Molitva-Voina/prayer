@@ -8,20 +8,7 @@ const { eventBus } = require('../integrations/event-bus');
 const { callbackService } = require('../services/callback-service');
 
 const DATABASE_ERROR_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024']);
-const WORKER_TASK_NAMES = Object.freeze([
-  'outbox',
-  'cleanup_presence',
-  'recover_leases',
-  'automatic_community_schedules',
-  'auto_start_scheduled',
-  'deadlines',
-  'expire_approvals',
-  'reminders',
-  'reconcile_media',
-  'cleanup_orphan_assets',
-  'cleanup_uploads',
-  'event_bus_health',
-]);
+const { WORKER_TASK_NAMES, intervals } = require('./task-health');
 
 async function recordWorkerSuccess(taskName, timestampSeconds = Math.floor(Date.now() / 1000)) {
   if (!WORKER_TASK_NAMES.includes(taskName)) throw new Error('Unknown worker task name');
@@ -52,7 +39,8 @@ function startWorkers(options = {}) {
   let readyLogged = false;
   const timers = [];
   const active = new Set();
-  const repeat = (taskName, fn, ms) => {
+  const repeat = (taskName, fn) => {
+    const ms = intervals[taskName] * 1000;
     let busy = false;
     const run = async () => {
       if (stopped || busy) return;
@@ -85,37 +73,32 @@ function startWorkers(options = {}) {
     const timer = setInterval(run, ms);
     timers.push(timer);
   };
-  repeat(
-    'outbox',
-    async () => {
-      while (!stopped && (await worker.tick())) {}
-    },
-    settings.runtime.workerPollMs,
-  );
-  repeat('cleanup_presence', schedulerTasks.cleanupPresence, 10000);
-  repeat('recover_leases', schedulerTasks.recoverLeases, 10000);
-  repeat('automatic_community_schedules', schedulerTasks.syncAutomaticCommunitySchedules, 5000);
-  repeat('auto_start_scheduled', schedulerTasks.autoStartScheduled, 5000);
-  repeat('deadlines', schedulerTasks.deadlines, 10000);
-  repeat('expire_approvals', schedulerTasks.expireApprovals, 60000);
-  repeat('reminders', schedulerTasks.reminders, 60000);
-  repeat('reconcile_media', schedulerTasks.reconcileMedia, 60000);
-  repeat('cleanup_orphan_assets', schedulerTasks.cleanupOrphanAssets, 24 * 3600000);
-  repeat('cleanup_uploads', schedulerTasks.cleanupUploads, settings.runtime.uploadCleanupIntervalSeconds * 1000);
-  repeat(
-    'event_bus_health',
-    async () => {
-      if (!settings.runtime.rabbitMqUrl || !settings.runtime.eventConsumerEnabled) return;
-      if (!eventBus.isReady()) {
-        await eventBus.startConsumers({
-          identity: (body) => callbackService.identity(body),
-          transcription: (body) => callbackService.media(settings.integrations.mediaProvider, body),
-        });
-      }
-      if (!eventBus.isReady()) throw new Error('RabbitMQ is not ready');
-    },
-    10000,
-  );
+  repeat('outbox', async () => {
+    const started = Date.now();
+    while (!stopped && (await worker.tick())) {
+      if (Date.now() - started >= 5000) break;
+    }
+  });
+  repeat('cleanup_presence', schedulerTasks.cleanupPresence);
+  repeat('recover_leases', schedulerTasks.recoverLeases);
+  repeat('automatic_community_schedules', schedulerTasks.syncAutomaticCommunitySchedules);
+  repeat('auto_start_scheduled', schedulerTasks.autoStartScheduled);
+  repeat('deadlines', schedulerTasks.deadlines);
+  repeat('expire_approvals', schedulerTasks.expireApprovals);
+  repeat('reminders', schedulerTasks.reminders);
+  repeat('reconcile_media', schedulerTasks.reconcileMedia);
+  repeat('cleanup_orphan_assets', schedulerTasks.cleanupOrphanAssets);
+  repeat('cleanup_uploads', schedulerTasks.cleanupUploads);
+  repeat('event_bus_health', async () => {
+    if (!settings.runtime.rabbitMqUrl || !settings.runtime.eventConsumerEnabled) return;
+    if (!eventBus.isReady()) {
+      await eventBus.startConsumers({
+        identity: (body) => callbackService.identity(body),
+        transcription: (body) => callbackService.media(settings.integrations.mediaProvider, body),
+      });
+    }
+    if (!eventBus.isReady()) throw new Error('RabbitMQ is not ready');
+  });
   return {
     async stop() {
       stopped = true;

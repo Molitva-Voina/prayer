@@ -1,0 +1,8 @@
+model MetricCounter {
+  name String @id @db.VarChar(120)
+  value BigInt @default(0) @db.BigInt
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("metric_counters")
+  @@schema("prayer")
+}

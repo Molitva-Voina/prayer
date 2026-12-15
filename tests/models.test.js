@@ -6,6 +6,8 @@ const { Prisma, SessionStatus } = require('@prisma/client');
 const { prisma, withActor } = require('../src/api/models');
 
 const expected = {
+  MetricCounter: 'metric_counters',
+  LegacyInviteExport: 'legacy_invite_exports',
   Asset: 'assets',
   PrayerSession: 'prayer_sessions',
   SessionMember: 'session_members',
@@ -31,7 +33,7 @@ const expected = {
 };
 test('all runtime models match their SQL tables and only have internal relations', () => {
   const models = Prisma.dmmf.datamodel.models;
-  assert.equal(models.length, 22);
+  assert.equal(models.length, Object.keys(expected).length);
   for (const model of models) {
     assert.equal(model.dbName, expected[model.name]);
     const delegate = model.name[0].toLowerCase() + model.name.slice(1);
@@ -54,7 +56,7 @@ test('one model per file and full migration is retained', () => {
     assert.ok(found.length <= 1);
     count += found.length;
   }
-  assert.equal(count, 22);
+  assert.equal(count, Object.keys(expected).length);
   const sql = fs.readFileSync(path.join(folder, 'migrations/20260904000000_init_prayer/migration.sql'), 'utf8');
   assert.doesNotMatch(sql, /REFERENCES\s+(?:identity|content)\./i);
   assert.match(sql, /DEFERRABLE INITIALLY DEFERRED/);

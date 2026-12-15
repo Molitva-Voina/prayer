@@ -1,3 +1,4 @@
+const { timestampAfter } = require('../utils/timestamp');
 const {
   SessionStatus,
   ApprovalStatus,
@@ -9,6 +10,7 @@ const {
 const { prisma } = require('../api/models');
 const { errors } = require('../errors/app-error');
 const v = require('../utils/validation');
+const { isRecordPath } = require('../integrations/media');
 const { sha256, stableJson } = require('../utils/crypto');
 const { enqueue, realtime, enqueueDomainEvent } = require('./outbox');
 const { closeGuestConnections } = require('./guest-service');
@@ -38,53 +40,7 @@ const IDENTITY_TYPES = [
 ];
 const now = () => new Date();
 
-async function ensureTranscriptionJob(tx, { sessionId, sourceJobId, provider, externalJobId, recordingPath }) {
-  recordingPath = v.string(recordingPath, 'recordingPath', { min: 1, max: 2048 });
-  if (!/^\/getRecord\/[^/]+$/.test(recordingPath)) {
-    throw errors.badRequest('VALIDATION_FAILED', 'Некорректная ссылка на запись для транскрибации');
-  }
-  const existing = await tx.mediaJob.findFirst({
-    where: { sessionId, kind: MediaJobKind.TRANSCRIPTION },
-    orderBy: { createdAt: 'desc' },
-  });
-  let job;
-  if (existing) {
-    if ([MediaJobStatus.SUCCEEDED, MediaJobStatus.CANCELLED].includes(existing.status)) return existing;
-    job = await tx.mediaJob.update({
-      where: { id: existing.id },
-      data: {
-        sourceJobId: existing.sourceJobId ?? sourceJobId ?? null,
-        externalJobId: existing.externalJobId ?? externalJobId ?? null,
-        status: MediaJobStatus.QUEUED,
-        completedAt: null,
-        lastError: null,
-      },
-    });
-  } else {
-    job = await tx.mediaJob.create({
-      data: {
-        sessionId,
-        sourceJobId: sourceJobId ?? null,
-        kind: MediaJobKind.TRANSCRIPTION,
-        provider,
-        externalJobId: externalJobId ?? null,
-        idempotencyKey: `session:${sessionId}:transcription:1`,
-        status: MediaJobStatus.QUEUED,
-      },
-    });
-  }
-  await enqueue(tx, {
-    sessionId,
-    topic: 'prayer.transcription.requested.v1',
-    key: `transcription-job:${job.id}:requested:v1`,
-    payload: {
-      jobId: job.id,
-      sessionId: String(sessionId),
-      recordingPath,
-    },
-  });
-  return job;
-}
+const { completeRecording } = require('./recording-result');
 
 function nextIdentityState(type, current) {
   const restored = type === 'account.restored';
@@ -156,7 +112,7 @@ class CallbackService {
     }
     const roomID = v.integer(body.data.roomID, 'data.roomID', { min: 1, max: 0xffffffff });
     const mediaUrl = v.string(body.data.mediaUrl, 'data.mediaUrl', { min: 1, max: 2048 });
-    if (!/^\/getRecord\/[^/]+$/.test(mediaUrl)) {
+    if (!isRecordPath(mediaUrl)) {
       throw errors.badRequest('VALIDATION_FAILED', 'Некорректная ссылка на запись медиасервера');
     }
     const integration = await prisma.sessionIntegration.findUnique({
@@ -172,6 +128,7 @@ class CallbackService {
       await tx.$queryRaw`SELECT id FROM prayer.prayer_sessions WHERE id = ${integration.sessionId} FOR UPDATE`;
       const session = await tx.prayerSession.findUnique({ where: { id: integration.sessionId } });
       if (!session?.recordingRequested) return;
+      const completedAt = now();
       const job = await tx.mediaJob.upsert({
         where: { idempotencyKey: `session:${integration.sessionId}:recording:1` },
         create: {
@@ -182,35 +139,20 @@ class CallbackService {
           status: MediaJobStatus.SUCCEEDED,
           externalJobId: String(roomID),
           resultStorageKey: mediaUrl,
-          startedAt: session.startedAt ?? now(),
-          completedAt: now(),
+          createdAt: completedAt,
+          startedAt: session.startedAt ?? completedAt,
+          completedAt,
         },
         update: {},
       });
-      let recordingJob = job;
-      if (job.status !== MediaJobStatus.SUCCEEDED) {
-        recordingJob = await tx.mediaJob.update({
-          where: { id: job.id },
-          data: {
-            status: MediaJobStatus.SUCCEEDED,
-            externalJobId: String(roomID),
-            resultStorageKey: mediaUrl,
-            completedAt: now(),
-            lastError: null,
-          },
-        });
-      } else if (job.resultStorageKey && job.resultStorageKey !== mediaUrl) {
-        throw errors.conflict('CALLBACK_RESULT_CONFLICT', 'Запись уже завершена с другой ссылкой');
-      }
-      if (session.transcriptionRequested) {
-        await ensureTranscriptionJob(tx, {
-          sessionId: integration.sessionId,
-          sourceJobId: recordingJob.id,
-          provider: settings.integrations.mediaProvider,
-          externalJobId: String(roomID),
-          recordingPath: mediaUrl,
-        });
-      }
+      await completeRecording(tx, {
+        sessionId: integration.sessionId,
+        session,
+        job,
+        provider: settings.integrations.mediaProvider,
+        externalJobId: String(roomID),
+        storageKey: mediaUrl,
+      });
     });
     return { result: 'success' };
   }
@@ -252,7 +194,7 @@ class CallbackService {
       if (existing?.status === MediaJobStatus.CANCELLED) {
         throw errors.conflict('CALLBACK_RESULT_CONFLICT', 'Задание транскрибации отменено');
       }
-      const completedAt = now();
+      const completedAt = timestampAfter(existing?.createdAt);
       if (existing) {
         await tx.mediaJob.update({
           where: { id: existing.id },
@@ -277,6 +219,7 @@ class CallbackService {
             idempotencyKey: `session:${integration.sessionId}:transcription:1`,
             status: MediaJobStatus.SUCCEEDED,
             transcriptionText,
+            createdAt: completedAt,
             startedAt: completedAt,
             completedAt,
           },
@@ -437,7 +380,18 @@ class CallbackService {
         const succeeded = env.type.endsWith('.succeeded');
         const wanted = succeeded ? MediaJobStatus.SUCCEEDED : MediaJobStatus.FAILED;
         if (succeeded && env.type === 'recording.succeeded') {
-          resultData.storageKey = v.string(resultData.storageKey, 'result.storageKey', { min: 1, max: 2048 });
+          const storageKey = v.string(resultData.storageKey, 'result.storageKey', { min: 1, max: 2048 });
+          if (job.status === MediaJobStatus.FAILED)
+            throw errors.conflict('CALLBACK_RESULT_CONFLICT', 'Финальный результат противоречит принятому');
+          const duplicate = await completeRecording(tx, {
+            sessionId,
+            session,
+            job,
+            provider,
+            externalJobId: resultData.externalJobId,
+            storageKey,
+          });
+          return duplicate ? { accepted: true, duplicateResult: true } : { accepted: true, jobStatus: 'succeeded' };
         }
         if (succeeded && env.type === 'transcription.succeeded') {
           resultData.transcriptionText = v.string(resultData.transcriptionText, 'result.transcriptionText', {
@@ -449,12 +403,9 @@ class CallbackService {
           if (job.status === wanted) {
             if (
               succeeded &&
-              ((job.kind === MediaJobKind.RECORDING &&
-                job.resultStorageKey &&
-                job.resultStorageKey !== resultData.storageKey) ||
-                (job.kind === MediaJobKind.TRANSCRIPTION &&
-                  job.transcriptionText &&
-                  job.transcriptionText !== resultData.transcriptionText))
+              job.kind === MediaJobKind.TRANSCRIPTION &&
+              job.transcriptionText &&
+              job.transcriptionText !== resultData.transcriptionText
             ) {
               throw errors.conflict('CALLBACK_RESULT_CONFLICT', 'Финальный результат противоречит принятому');
             }
@@ -467,21 +418,12 @@ class CallbackService {
           data: {
             status: wanted,
             externalJobId: resultData.externalJobId ?? job.externalJobId,
-            completedAt: now(),
+            completedAt: timestampAfter(job.createdAt),
             lastError: succeeded ? null : String(resultData.error ?? 'provider_failed').slice(0, 2000),
             resultStorageKey: job.kind === MediaJobKind.RECORDING ? (resultData.storageKey ?? null) : null,
             transcriptionText: job.kind === MediaJobKind.TRANSCRIPTION ? (resultData.transcriptionText ?? null) : null,
           },
         });
-        if (env.type === 'recording.succeeded' && session.transcriptionRequested) {
-          await ensureTranscriptionJob(tx, {
-            sessionId,
-            sourceJobId: job.id,
-            provider,
-            externalJobId: resultData.externalJobId ?? job.externalJobId,
-            recordingPath: resultData.storageKey,
-          });
-        }
         return { accepted: true, jobStatus: succeeded ? 'succeeded' : 'failed' };
       };
       const outcome = await apply();

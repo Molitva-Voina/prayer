@@ -100,7 +100,7 @@ test('successful room preparation immediately starts a scheduled prayer', async 
   assert.equal(fixture.sessionUpdates[0].status, 'LIVE');
   assert.ok(fixture.sessionUpdates[0].startedAt instanceof Date);
   assert.deepEqual(fixture.outboxEvents.map((event) => event.topic).sort(), [
-    'prayer.notification.session_started',
+    'prayer.dispatch.session_started',
     'prayer.realtime.changed',
     'prayer.session.started.v1',
   ]);

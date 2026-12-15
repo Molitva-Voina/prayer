@@ -17,6 +17,8 @@ const roomId = (value) => {
   return parsed;
 };
 
+const isRecordPath = (value) => typeof value === 'string' && /^\/getRecord\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(value);
+
 const websocketUrl = () => {
   const url = new URL('/ws', settings.integrations.mediaPublicBaseUrl || settings.integrations.mediaBaseUrl);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -84,6 +86,10 @@ class MediaAdapter {
     return this.issueJoinCredentials(credentialCiphertext, 'listener');
   }
 
+  get capabilities() {
+    return { revokeConnection: false, recording: 'observe' };
+  }
+
   // The documented SFU contract uses room-wide PINs and has no per-connection ACL endpoint.
   revokeConnection() {
     throw errors.unavailable(
@@ -104,17 +110,6 @@ class MediaAdapter {
     return this.command('/deleteRoom', { roomID: roomId(externalRoomId) });
   }
 
-  startRecording(externalRoomId, plannedEndAt) {
-    return this.command('/startRecord', {
-      roomID: roomId(externalRoomId),
-      timeStop: asUnixSeconds(plannedEndAt, 'plannedEndAt'),
-    });
-  }
-
-  stopRecording(externalRoomId, needClose = false) {
-    return this.command('/stopRecord', { roomID: roomId(externalRoomId), needClose });
-  }
-
   async getRoomState(externalRoomId) {
     const id = roomId(externalRoomId);
     const payload = await this.command('/getRoomList');
@@ -126,17 +121,17 @@ class MediaAdapter {
   async getJobState(externalRoomId) {
     const id = roomId(externalRoomId);
     const payload = await this.command('/checkRecord', { roomID: id }, { allowProviderError: true });
-    if (payload?.status === 'success' && typeof payload.link === 'string' && payload.link.startsWith('/getRecord/')) {
+    if (payload?.status === 'success' && isRecordPath(payload.link)) {
       return { status: 'succeeded', externalJobId: String(id), storageKey: payload.link };
     }
     if (payload?.status === 'error' && payload.msg === 'Have no record for this room') {
-      return { status: 'running', externalJobId: String(id) };
+      return { status: 'unconfirmed', externalJobId: String(id) };
     }
     throw errors.unavailable('MEDIA_PROVIDER_ERROR', 'Не удалось проверить запись на медиасервере');
   }
 
   getPlayback(recordPath) {
-    if (typeof recordPath !== 'string' || !/^\/getRecord\/[^/]+$/.test(recordPath)) {
+    if (!isRecordPath(recordPath)) {
       throw errors.unavailable('MEDIA_CONTRACT_INVALID', 'Некорректная ссылка на запись медиасервера');
     }
     return {
@@ -153,4 +148,4 @@ class MediaAdapter {
   }
 }
 
-module.exports = { MediaAdapter, media: new MediaAdapter(), asUnixSeconds };
+module.exports = { isRecordPath, MediaAdapter, media: new MediaAdapter(), asUnixSeconds };

@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { notifySessionStarted } = require('../src/services/session-notification-service');
+const { dispatchStarted } = require('../src/services/session-notification-service');
 
 test('session start notifies owner and interested users once across both channels', async () => {
   const inApp = [];
@@ -11,16 +11,10 @@ test('session start notifies owner and interested users once across both channel
       findMany: async () => [{ userId: 10n }, { userId: 20n }],
     },
     inAppNotification: {
-      upsert: async (value) => {
-        inApp.push(value);
-        return value.create;
-      },
+      createMany: async ({ data }) => inApp.push(...data.map((create) => ({ create }))),
     },
     outboxEvent: {
-      upsert: async (value) => {
-        outbox.push(value);
-        return value.create;
-      },
+      createMany: async ({ data }) => outbox.push(...data.map((create) => ({ create }))),
     },
   };
   const session = {
@@ -31,7 +25,7 @@ test('session start notifies owner and interested users once across both channel
     startedAt: new Date('2026-11-30T20:00:00.000Z'),
   };
 
-  await notifySessionStarted(tx, session);
+  await dispatchStarted(tx, session);
 
   assert.deepEqual(
     inApp.map(({ create }) => create.recipientUserId),

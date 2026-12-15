@@ -11,7 +11,6 @@ const operationalNames = new Set([
   'upload_errors',
   'normalization_errors',
   'cleanup_errors',
-  'broker_confirm_failures',
   'inbox_duplicates',
   'inbox_retries',
   'inbox_dlq',

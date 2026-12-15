@@ -6,7 +6,7 @@ const v = require('../utils/validation');
 const policy = require('../policies/session-policy');
 const { storage } = require('../integrations/storage');
 const { runIdempotent } = require('./idempotency');
-const { lockSession, assertRevision } = require('./prayer-service');
+const { lockSession, assertRevision } = require('./session-rules');
 const { sha256 } = require('../utils/crypto');
 const { enqueueDomainEvent, enqueueStorageDeletion } = require('./outbox');
 const { recordOperationalMetric } = require('../middleware/metrics');
@@ -161,26 +161,31 @@ class AssetService {
         operation: 'asset.upload',
         key,
         input: { sha256: sha256(file.buffer), mimeType: file.mimeType, size: file.buffer.length },
-      },
-      async () => {
-        const storageKey = await storage.put(normalized.buffer, 'image/webp');
-        try {
-          const row = await prisma.asset.create({
-            data: {
-              uploadedByUserId: BigInt(auth.userId),
-              storageKey,
-              mimeType: 'image/webp',
-              byteSize: BigInt(normalized.buffer.length),
-              width: normalized.width,
-              height: normalized.height,
-              sha256: normalized.sha256,
+        prepare: async () => {
+          const storageKey = await storage.put(normalized.buffer, 'image/webp');
+          return {
+            value: storageKey,
+            // A lost commit response must never remove an already linked cover.
+            discard: async () => {
+              const linked = await prisma.asset.count({ where: { storageKey } }).catch(() => null);
+              if (linked === 0) await storage.remove(storageKey).catch(() => {});
             },
-          });
-          return { status: 201, data: { assetId: String(row.id) }, resourceType: 'asset', resourceId: row.id };
-        } catch (error) {
-          await storage.remove(storageKey).catch(() => {});
-          throw error;
-        }
+          };
+        },
+      },
+      async (tx, storageKey) => {
+        const row = await tx.asset.create({
+          data: {
+            uploadedByUserId: BigInt(auth.userId),
+            storageKey,
+            mimeType: 'image/webp',
+            byteSize: BigInt(normalized.buffer.length),
+            width: normalized.width,
+            height: normalized.height,
+            sha256: normalized.sha256,
+          },
+        });
+        return { status: 201, data: { assetId: String(row.id) }, resourceType: 'asset', resourceId: row.id };
       },
     );
   }

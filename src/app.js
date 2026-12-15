@@ -62,7 +62,7 @@ app.get(
     const guestCutoff = new Date(Date.now() - settings.runtime.presenceTtlSeconds * 1000);
     const [
       pendingOutbox,
-      failedOutbox,
+      [outboxStats],
       activeConnections,
       activeGuestConnections,
       staleGuestConnections,
@@ -71,8 +71,8 @@ app.get(
       expiredApprovals,
       oldestOutbox,
       oldestStaleGuest,
-      expiredCounterRows,
-      workerSuccessRows,
+      counters,
+      health,
       pendingUploads,
       failedUploads,
       deletionBacklog,
@@ -82,7 +82,9 @@ app.get(
       notificationDead,
     ] = await Promise.all([
       prisma.outboxEvent.count({ where: { status: 'PENDING' } }),
-      prisma.outboxEvent.count({ where: { status: 'FAILED' } }),
+      prisma.$queryRaw`SELECT count(*) FILTER (WHERE status='failed') AS failed,
+        COALESCE(EXTRACT(EPOCH FROM max(delivered_at))::bigint, 0) AS acknowledged
+        FROM prayer.outbox`,
       prisma.sessionConnection.count({ where: { disconnectedAt: null } }),
       prisma.guestConnection.count({ where: { disconnectedAt: null, lastSeenAt: { gte: guestCutoff } } }),
       prisma.guestConnection.count({ where: { disconnectedAt: null, lastSeenAt: { lt: guestCutoff } } }),
@@ -103,8 +105,10 @@ app.get(
         orderBy: { lastSeenAt: 'asc' },
         select: { lastSeenAt: true },
       }),
-      prisma.$queryRaw`SELECT value FROM prayer.metric_counters WHERE name = 'guest_connections_expired'`,
-      prisma.$queryRaw`SELECT value FROM prayer.metric_counters WHERE name = 'worker_last_success'`,
+      prisma.metricCounter.findMany({
+        where: { name: { in: ['guest_connections_expired', 'broker_confirm_failures'] } },
+      }),
+      require('./workers/task-health').loadHealth(prisma),
       prisma.assetUploadSession.count({ where: { status: { in: ['pending', 'processing'] } } }),
       prisma.assetUploadSession.count({ where: { status: 'failed' } }),
       prisma.outboxEvent.count({
@@ -125,9 +129,7 @@ app.get(
     const cleanupLag = oldestStaleGuest
       ? Math.max(0, (Date.now() - oldestStaleGuest.lastSeenAt.valueOf()) / 1000 - settings.runtime.presenceTtlSeconds)
       : 0;
-    const workerLastSuccess = Number(workerSuccessRows[0]?.value ?? 0);
-    const workerReady =
-      workerLastSuccess > 0 && Date.now() / 1000 - workerLastSuccess <= settings.runtime.workerHealthMaxAgeSeconds;
+    const { last: workerLastSuccess, ready: workerReady } = health;
     res.set('Cache-Control', 'private, no-store');
     res
       .type('text/plain')
@@ -135,7 +137,8 @@ app.get(
         [
           ...renderHttpMetrics(),
           `prayer_outbox_pending ${pendingOutbox}`,
-          `prayer_outbox_failed ${failedOutbox}`,
+          `prayer_outbox_failed ${outboxStats.failed}`,
+          `prayer_outbox_last_ack_timestamp_seconds ${outboxStats.acknowledged}`,
           `prayer_upload_pending ${pendingUploads}`,
           `prayer_upload_failed ${failedUploads}`,
           `prayer_orphan_deletion_backlog ${deletionBacklog}`,
@@ -148,7 +151,8 @@ app.get(
           `prayer_guest_connections_active ${activeGuestConnections}`,
           `prayer_guest_sessions_active ${guestCapacityRows.length}`,
           `prayer_guest_connections_stale ${staleGuestConnections}`,
-          `prayer_guest_connections_expired_total ${expiredCounterRows[0]?.value ?? 0}`,
+          `prayer_guest_connections_expired_total ${counters.find((c) => c.name === 'guest_connections_expired')?.value ?? 0}`,
+          `prayer_broker_confirm_failures_total ${counters.find((c) => c.name === 'broker_confirm_failures')?.value ?? 0}`,
           `prayer_guest_cleanup_lag_seconds ${cleanupLag}`,
           `prayer_guest_capacity_limit ${settings.runtime.guestCapacityPerSession}`,
           `prayer_guest_session_connections_max ${sessionConnectionsMax}`,
@@ -157,6 +161,10 @@ app.get(
           '# HELP prayer_worker_last_success_timestamp_seconds Unix timestamp of the last successful worker task cycle.',
           '# TYPE prayer_worker_last_success_timestamp_seconds gauge',
           `prayer_worker_last_success_timestamp_seconds ${workerLastSuccess}`,
+          ...health.tasks.flatMap(({ task, timestamp, ready }) => [
+            `prayer_worker_task_last_success_timestamp_seconds{task="${task}"} ${timestamp}`,
+            `prayer_worker_task_ready{task="${task}"} ${ready ? 1 : 0}`,
+          ]),
           '# HELP prayer_worker_ready Whether the worker completed a recent successful task cycle.',
           '# TYPE prayer_worker_ready gauge',
           `prayer_worker_ready ${workerReady ? 1 : 0}`,

@@ -133,6 +133,7 @@ module.exports = {
     maxSkewSeconds: int(process.env.CALLBACK_MAX_SKEW_SECONDS, 300, 1),
   },
   runtime: {
+    recordingGraceSeconds: int(process.env.RECORDING_GRACE_SECONDS, 1800, 60),
     mediaCredentialTtlSeconds: int(process.env.MEDIA_CREDENTIAL_TTL_SECONDS, 60, 10),
     assetUrlTtlSeconds: int(process.env.ASSET_URL_TTL_SECONDS, 300, 10),
     assetLimitBytes: int(process.env.ASSET_LIMIT_BYTES, 10485760, 1),

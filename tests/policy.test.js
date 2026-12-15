@@ -32,7 +32,10 @@ test('public read limits separate browser, IP, search and authenticated identiti
   assert.equal(publicReadRateLimit.guestReadKey(guest), guestHeaders['x-guest-session-id']);
   assert.equal(publicReadRateLimit.guestIpKey(guest), '192.0.2.8');
   assert.equal(publicReadRateLimit.guestSearchKey(guest), null);
-  assert.equal(publicReadRateLimit.guestSearchKey({ ...guest, query: { q: 'молитва' } }), guestHeaders['x-guest-session-id']);
+  assert.equal(
+    publicReadRateLimit.guestSearchKey({ ...guest, query: { q: 'молитва' } }),
+    guestHeaders['x-guest-session-id'],
+  );
   assert.equal(publicReadRateLimit.authenticatedReadKey({ auth: { userId: '42' } }), '42');
   assert.equal(publicReadRateLimit.guestReadKey({ ...guest, auth: { userId: '42' } }), null);
   assert.equal(publicReadRateLimit.guestReadKey({ ...guest, params: { sessionId: 'not-a-number' } }), null);
@@ -121,13 +124,14 @@ test('automatic approval records its creator as the reviewer', async () => {
     sessionApproval: {
       update: async (value) => {
         updates.push(value);
-        return value.data;
+        return { ...value.data, requestedAt: new Date('2099-01-01T00:00:00.123Z') };
       },
     },
   };
   await autoApprove(tx, { id: 17n }, auth(9, ['prayer.sessions.manage']));
   assert.equal(updates.length, 2);
   assert.equal(updates[1].data.status, 'APPROVED');
+  assert.equal(updates[1].data.reviewedAt.toISOString(), '2099-01-01T00:00:00.124Z');
   assert.equal(updates[1].data.reviewedByUserId, 9n);
   assert.equal(updates[1].data.reason, 'auto_approved_by_creator_account_type');
 });
@@ -209,7 +213,16 @@ test('anonymous presenter is an explicit whitelist without internal or personal 
   assert.equal(dto.onlineCount, 3);
   assert.deepEqual(dto.guestCapacity, { limit: 30, used: 1, remaining: 29 });
   assert.equal(dto.prayerTextId, '11');
-  for (const field of ['createdByUserId', 'owner', 'ownerUserId', 'contentRevision', 'approval', 'integration', 'me', 'recordingRequested']) {
+  for (const field of [
+    'createdByUserId',
+    'owner',
+    'ownerUserId',
+    'contentRevision',
+    'approval',
+    'integration',
+    'me',
+    'recordingRequested',
+  ]) {
     assert.equal(Object.hasOwn(dto, field), false, field);
   }
 });

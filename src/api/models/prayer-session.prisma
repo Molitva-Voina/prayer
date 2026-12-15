@@ -3,6 +3,7 @@
 /// SQL-only partial index: idx_prayer_sessions_discovery: ((deleted_at IS NULL) AND (visibility = 'public'::prayer.session_visibility))
 /// SQL-only partial index: idx_prayer_sessions_sos: ((urgency = 'sos'::prayer.session_urgency) AND (deleted_at IS NULL))
 model PrayerSession {
+  legacyInviteExport LegacyInviteExport?
   id                         BigInt            @id(map: "prayer_sessions_pkey") @default(autoincrement()) @db.BigInt
   eventSubjectId             String            @unique(map: "prayer_sessions_event_subject_id_key") @default(dbgenerated("gen_random_uuid()")) @map("event_subject_id") @db.Uuid
   createdByUserId            BigInt            @map("created_by_user_id") @db.BigInt

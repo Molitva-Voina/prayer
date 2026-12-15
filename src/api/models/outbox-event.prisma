@@ -2,6 +2,7 @@
 /// SQL-only partial index: idx_prayer_outbox_leases: (status = 'processing'::prayer.delivery_status)
 /// SQL-only partial index: idx_prayer_outbox_pending: (status = 'pending'::prayer.delivery_status)
 model OutboxEvent {
+  streamPosition   BigInt?        @map("stream_position") @db.BigInt
   id               String         @id(map: "outbox_pkey") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   sessionId        BigInt?        @map("session_id") @db.BigInt
   recipientUserId  BigInt?        @map("recipient_user_id") @db.BigInt

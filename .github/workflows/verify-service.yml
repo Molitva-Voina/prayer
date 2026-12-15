@@ -1,0 +1,42 @@
+name: Verify prayer
+
+on:
+  workflow_call:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.5-alpine
+        env: { POSTGRES_USER: test, POSTGRES_DB: test, POSTGRES_PASSWORD: test }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test?schema=prayer
+      TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test?schema=prayer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.14.0
+          package-manager-cache: false
+      - name: Verify Prayer
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.15.1 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          pnpm lint
+          pnpm test
+          pnpm exec prisma migrate deploy
+          pnpm exec prisma migrate diff --from-schema-datasource src/api/models --to-schema-datamodel src/api/models --exit-code
+          pnpm test:integration

@@ -196,7 +196,15 @@ class RabbitBus {
       await this.publisher.waitForConfirms();
       if (this.returnedMessages.delete(event.id)) throw new Error('RabbitMQ returned an unroutable event');
     } catch (error) {
-      recordOperationalMetric('broker_confirm_failures');
+      // The publisher and the HTTP metrics endpoint run in different processes.
+      const { prisma } = require('../../api/models');
+      await prisma.metricCounter
+        .upsert({
+          where: { name: 'broker_confirm_failures' },
+          create: { name: 'broker_confirm_failures', value: 1n },
+          update: { value: { increment: 1n }, updatedAt: new Date() },
+        })
+        .catch(() => recordDependencyError('database'));
       recordDependencyError('event_bus');
       throw error;
     }

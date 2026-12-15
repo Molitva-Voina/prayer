@@ -31,18 +31,20 @@ async function databaseReady() {
   }
 }
 
-async function workerReady(metricName = 'worker_last_success') {
+async function workerReady(metricName, health) {
   if (!settings.runtime.workerRequired) return true;
   try {
-    const rows = await prisma.$queryRaw`SELECT value FROM prayer.metric_counters WHERE name = ${metricName}`;
-    const lastSuccess = Number(rows[0]?.value ?? 0);
-    return lastSuccess > 0 && Date.now() / 1000 - lastSuccess <= settings.runtime.workerHealthMaxAgeSeconds;
+    const snapshot = await (health ?? require('../workers/task-health').loadHealth(prisma));
+    return metricName
+      ? snapshot.tasks.some((row) => `worker_${row.task}_last_success` === metricName && row.ready)
+      : snapshot.ready;
   } catch {
     return false;
   }
 }
 
 async function checkReadiness() {
+  const health = settings.runtime.workerRequired ? require('../workers/task-health').loadHealth(prisma) : null;
   const [
     database,
     worker,
@@ -58,10 +60,10 @@ async function checkReadiness() {
     objectStorage,
   ] = await Promise.all([
     databaseReady(),
-    workerReady(),
-    workerReady('worker_cleanup_uploads_last_success'),
-    workerReady('worker_event_bus_health_last_success'),
-    workerReady('worker_outbox_last_success'),
+    workerReady(null, health),
+    workerReady('worker_cleanup_uploads_last_success', health),
+    workerReady('worker_event_bus_health_last_success', health),
+    workerReady('worker_outbox_last_success', health),
     httpReady(settings.auth.identityBaseUrl),
     httpReady(settings.integrations.communityBaseUrl),
     httpReady(
