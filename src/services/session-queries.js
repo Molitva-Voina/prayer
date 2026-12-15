@@ -46,6 +46,22 @@ async function listReviewers(query, auth) {
     }));
 }
 
+function applyCatalogFilters(where, query, own = false) {
+  if (query.categoryId) where.prayerCategoryId = asId(query.categoryId, 'categoryId');
+  if (query.prayerTextId) where.prayerTextId = asId(query.prayerTextId, 'prayerTextId');
+  if (query.communityId) where.communityId = asId(query.communityId, 'communityId');
+  if (query.q) {
+    const q = v.string(query.q, 'q', { min: 1, max: 150 }).replace(/[\\%_]/g, '\\$&');
+    const contains = { contains: q, mode: 'insensitive' };
+    where.OR = [
+      { name: contains },
+      { ...(own ? {} : { visibility: SessionVisibility.PUBLIC }), description: contains },
+      { prayerNameSnapshot: contains },
+      { prayerCategoryNameSnapshot: contains },
+    ];
+  }
+}
+
 async function listSessions(query, auth) {
   const take = limit(query.limit);
   const cursor = decodeCursor(query.cursor);
@@ -73,22 +89,17 @@ async function listSessions(query, auth) {
   }
   if (query.format) where.format = enumMap(query.format, SessionFormat, 'format');
   if (query.urgency) where.urgency = enumMap(query.urgency, SessionUrgency, 'urgency');
-  if (query.categoryId) where.prayerCategoryId = asId(query.categoryId, 'categoryId');
-  if (query.prayerTextId) where.prayerTextId = asId(query.prayerTextId, 'prayerTextId');
-  if (query.communityId) where.communityId = asId(query.communityId, 'communityId');
+  applyCatalogFilters(where, query);
   if (query.from || query.to)
     where.plannedAt = {
       ...(query.from ? { gte: v.date(query.from, 'from') } : {}),
       ...(query.to ? { lte: v.date(query.to, 'to') } : {}),
     };
-  if (query.q) {
-    const q = v.string(query.q, 'q', { min: 1, max: 150 });
-    where.OR = [
-      { name: { contains: q, mode: 'insensitive' } },
-      { visibility: SessionVisibility.PUBLIC, description: { contains: q, mode: 'insensitive' } },
-    ];
-  }
-  if (cursor?.plannedAt) {
+  if (cursor?.plannedAt === null) {
+    // PostgreSQL sorts undated sessions first for plannedAt DESC.
+    where.AND = [{ OR: [{ plannedAt: null, id: where.id }, { plannedAt: { not: null } }] }];
+    delete where.id;
+  } else if (cursor?.plannedAt) {
     const point = v.date(cursor.plannedAt, 'cursor');
     where.AND = [{ OR: [{ plannedAt: { lt: point } }, { plannedAt: point, id: { lt: asId(cursor.id, 'cursor') } }] }];
     delete where.id;
@@ -117,7 +128,7 @@ async function listSessions(query, auth) {
     data: mapped.slice(0, take),
     nextCursor:
       rows.length > take
-        ? encodeCursor({ id: String(rows[take - 1].id), plannedAt: rows[take - 1].plannedAt.toISOString() })
+        ? encodeCursor({ id: String(rows[take - 1].id), plannedAt: rows[take - 1].plannedAt?.toISOString() ?? null })
         : null,
   };
 }
@@ -127,11 +138,12 @@ async function mine(query, auth) {
   const cursor = decodeCursor(query.cursor);
   const userId = BigInt(auth.userId);
   const scope = v.enumeration(query.scope ?? 'created', ['created', 'member', 'attended', 'interested'], 'scope');
-  const where = { deletedAt: null, ...createCursorWhere(cursor) };
+  const where = { deletedAt: null };
   if (scope === 'created') where.createdByUserId = userId;
   if (scope === 'member') where.members = { some: { userId } };
   if (scope === 'attended') where.members = { some: { userId, connections: { some: {} } } };
   if (scope === 'interested') where.likes = { some: { userId } };
+  applyCatalogFilters(where, query, scope === 'created');
   if (query.status) where.status = enumMap(query.status, SessionStatus, 'status');
   if (query.approvalStatus)
     where.approval = { status: enumMap(query.approvalStatus, ApprovalStatus, 'approvalStatus') };
@@ -143,6 +155,7 @@ async function mine(query, auth) {
       _count: { select: { likes: true } },
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(cursor ? { cursor: { id: asId(cursor.id, 'cursor') }, skip: 1 } : {}),
     take: take + 1,
   });
   return page(rows, take, presenters.sessionCard);
