@@ -220,3 +220,86 @@ test(
     }
   },
 );
+
+test(
+  'lost community ACK cannot duplicate the inbox item or email, even after it was read',
+  { skip: !enabled },
+  async () => {
+    const { prisma } = require('../../src/api/models');
+    const { syncPrayerFulfillments } = require('../../src/services/prayer-fulfillment-notifications');
+    const { inAppNotificationService } = require('../../src/services/in-app-notification-service');
+    const { OutboxWorker } = require('../../src/workers/outbox-worker');
+    const { templateCodes, templateVariablesFor } = require('../../src/integrations/notifications');
+    const event = {
+      requestId: '98641278212',
+      recipientUserId: '900000000403',
+      groupName: 'Храм Покрова',
+      topicName: 'О здравии',
+    };
+    const where = { deduplicationKey: 'prayer-request:' + event.requestId + ':fulfilled' };
+    const author = { userId: event.recipientUserId };
+    let fail = true;
+    const source = {
+      async fulfillmentNotices(ids) {
+        if (!ids) return [event];
+        assert.deepEqual(ids, [event.requestId]);
+        if (fail) throw new Error('lost acknowledgement');
+      },
+    };
+    try {
+      await assert.rejects(() => syncPrayerFulfillments(source), /lost acknowledgement/);
+      const first = await inAppNotificationService.list({}, author);
+      assert.equal(first.unreadCount, 1);
+      assert.equal(
+        first.items[0].body,
+        'Сообщество «Храм Покрова» удовлетворило ваше прошение о молитве на тему «О здравии».',
+      );
+      assert.equal(first.items[0].actionUrl, '/prayer-requests#my-prayer-requests');
+      await assert.rejects(() => inAppNotificationService.markRead(first.items[0].id, { userId: '900000000404' }), {
+        code: 'NOTIFICATION_NOT_FOUND',
+      });
+      await inAppNotificationService.markRead(first.items[0].id, author);
+      fail = false;
+      await Promise.all([syncPrayerFulfillments(source), syncPrayerFulfillments(source)]);
+      const inbox = await inAppNotificationService.list({}, author);
+      assert.equal(inbox.unreadCount, 0);
+      assert.equal(inbox.items.length, 1);
+      const jobs = await prisma.outboxEvent.findMany({ where });
+      assert.equal(jobs.length, 1);
+      const job = jobs[0];
+      assert.equal(job.sessionId, null);
+      assert.equal(job.recipientUserId, BigInt(author.userId));
+      let enabledMail = false;
+      const sends = [];
+      const worker = new OutboxWorker({
+        identity: {
+          async notificationTarget(id) {
+            assert.equal(id, job.recipientUserId);
+            return { enabled: enabledMail, email: 'recipient@example.test' };
+          },
+        },
+        notifications: {
+          async deliver(message, key) {
+            sends.push({ message, key });
+          },
+        },
+      });
+      await worker.process(job);
+      assert.equal(sends.length, 0);
+      enabledMail = true;
+      await worker.process(job);
+      assert.equal(sends.length, 1);
+      const { message, key } = sends[0];
+      assert.equal(key, job.id);
+      assert.equal(templateCodes[message.topic], 'prayer.request-fulfilled');
+      assert.deepEqual(templateVariablesFor(message.topic, message.payload), {
+        groupName: event.groupName,
+        topicName: event.topicName,
+      });
+    } finally {
+      await prisma.inAppNotification.deleteMany({ where });
+      await prisma.outboxEvent.deleteMany({ where });
+      await prisma.$disconnect();
+    }
+  },
+);

@@ -98,6 +98,7 @@ test('worker observability uses bounded task fields and no error payload', async
       'cleanupPresence',
       'recoverLeases',
       'syncAutomaticCommunitySchedules',
+      'syncPrayerFulfillments',
       'autoStartScheduled',
       'deadlines',
       'expireApprovals',
@@ -121,7 +122,8 @@ test('worker observability uses bounded task fields and no error payload', async
   });
   await new Promise((resolve) => setImmediate(resolve));
   await workers.stop();
-  assert.equal(WORKER_TASK_NAMES.length, 12);
+  assert.equal(WORKER_TASK_NAMES.length, 13);
+  assert.equal(calledTasks.has('syncPrayerFulfillments'), true);
   assert.equal(calledTasks.has('syncAutomaticCommunitySchedules'), true);
   assert.equal(calledTasks.has('autoStartScheduled'), true);
   assert.equal(records.filter((item) => item.message === 'prayer_worker_ready').length, 1);

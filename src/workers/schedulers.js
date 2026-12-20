@@ -639,6 +639,7 @@ async function cleanupUploads() {
   }
 }
 module.exports = {
+  syncPrayerFulfillments: require('../services/prayer-fulfillment-notifications').syncPrayerFulfillments,
   recoverLeases,
   cleanupPresence,
   expireApprovals,

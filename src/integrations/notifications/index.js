@@ -3,6 +3,7 @@ const { requestJson } = require('../http-client');
 const { getServiceToken } = require('../identity-service-token');
 
 const templateCodes = Object.freeze({
+  'prayer.notification.request_fulfilled': 'prayer.request-fulfilled',
   'prayer.notification.reminder': 'prayer.session-reminder',
   'prayer.notification.session_started': 'prayer.session-started',
   'prayer.notification.session_changed': 'prayer.session-changed',
@@ -11,6 +12,7 @@ const templateCodes = Object.freeze({
 });
 
 const templateVariableNames = Object.freeze({
+  'prayer.notification.request_fulfilled': ['groupName', 'topicName'],
   'prayer.notification.reminder': ['sessionId', 'contentRevision', 'plannedAt'],
   'prayer.notification.session_started': ['sessionId', 'contentRevision', 'startedAt'],
   'prayer.notification.session_changed': ['sessionId', 'contentRevision', 'reason'],
@@ -49,7 +51,7 @@ class NotificationAdapter {
         channel: 'email',
         recipient: { email },
         templateCode,
-        locale: event.deliveryTarget.locale ?? 'ru',
+        locale: templateCode === 'prayer.request-fulfilled' ? 'ru' : event.deliveryTarget.locale ?? 'ru',
         variables,
         requestedBy: 'prayer',
       },

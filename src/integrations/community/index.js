@@ -5,6 +5,15 @@ const { requestJson } = require('../http-client');
 const { getServiceToken } = require('../identity-service-token');
 
 class CommunityAdapter {
+  async fulfillmentNotices(requestIds) {
+    const path = '/internal/v1/prayer-fulfillments' + (requestIds ? '/ack' : '');
+    return requestJson(settings.integrations.communityBaseUrl, path, {
+      token: getServiceToken(settings.integrations.communityAudience, ['community.prayer-fulfillments.deliver']),
+      timeoutMs: settings.integrations.timeoutMs,
+      ...(requestIds ? { method: 'POST', body: { requestIds } } : {}),
+    });
+  }
+
   async listAutomaticPrayerSchedules(groupId) {
     if (!settings.integrations.communityBaseUrl) {
       throw errors.unavailable('DEPENDENCY_COMMUNITY_UNAVAILABLE', 'Community Service не настроен');

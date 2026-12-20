@@ -93,6 +93,8 @@ class OutboxWorker {
   constructor(dependencies = {}) {
     this.prisma = dependencies.prisma ?? prisma;
     this.media = dependencies.media ?? media;
+    this.notifications = dependencies.notifications ?? notifications;
+    this.identity = dependencies.identity ?? identity;
   }
 
   async claim() {
@@ -334,13 +336,17 @@ class OutboxWorker {
       return;
     }
     if (event.topic.startsWith('prayer.notification.')) {
-      const session = event.sessionId
-        ? await prisma.prayerSession.findUnique({ where: { id: event.sessionId } })
-        : null;
-      if (!session || (p.contentRevision && p.contentRevision !== session.contentRevision)) return;
-      const target = await identity.notificationTarget(event.recipientUserId);
+      if (event.topic === 'prayer.notification.request_fulfilled') {
+        if (event.sessionId || !event.recipientUserId) throw new Error('Invalid fulfillment notification');
+      } else {
+        const session = event.sessionId
+          ? await this.prisma.prayerSession.findUnique({ where: { id: event.sessionId } })
+          : null;
+        if (!session || (p.contentRevision && p.contentRevision !== session.contentRevision)) return;
+      }
+      const target = await this.identity.notificationTarget(event.recipientUserId);
       if (!target?.enabled) return;
-      await notifications.deliver(
+      await this.notifications.deliver(
         {
           eventId: event.id,
           deduplicationKey: event.deduplicationKey,
