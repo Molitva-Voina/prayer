@@ -402,6 +402,24 @@ class PrayerService {
       }));
   }
 
+  async popularPrayers(db = prisma) {
+    const rows = await db.prayerSession.groupBy({
+      by: ['prayerTextId'],
+      where: {
+        deletedAt: null,
+        visibility: 'PUBLIC',
+        prayerTextId: { not: null },
+        status: { in: ['LIVE', 'SCHEDULED', 'FINISHED'] },
+        approval: { is: { status: { in: ['APPROVED', 'WAIVED'] } } },
+        createdAt: { gte: new Date(Date.now() - 30 * 86400000) },
+      },
+      _count: { _all: true },
+      orderBy: [{ _count: { prayerTextId: 'desc' } }, { prayerTextId: 'asc' }],
+      take: 100,
+    });
+    return rows.map(({ prayerTextId, _count }) => ({ prayerTextId: String(prayerTextId), count: _count._all }));
+  }
+
   async listSessions(query, auth) {
     const take = limit(query.limit);
     const cursor = decodeCursor(query.cursor);

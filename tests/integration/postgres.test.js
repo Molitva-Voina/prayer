@@ -80,6 +80,7 @@ test(
         data: { sessionId: live.id, provider: 'test', mediaRoomExternalId: `room-${live.id}`, status: 'READY' },
       });
       await prisma.prayerSession.update({ where: { id: live.id }, data: { status: 'LIVE', startedAt: new Date() } });
+      await prisma.sessionConnection.create({ data: { sessionId: live.id, userId: 1n } });
       const { GuestService } = require('../../src/services/guest-service');
       const settings = require('../../src/config/settings');
       settings.runtime.guestCapacityPerSession = 30;

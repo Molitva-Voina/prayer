@@ -86,6 +86,11 @@ router.get(
   asyncHandler(async (req, res) => paged(req, res, await s.listSessions(req.query, req.auth))),
 );
 router.get(
+  '/popular-prayers',
+  ...publicReadRateLimits,
+  asyncHandler(async (req, res) => send(req, res, await s.popularPrayers())),
+);
+router.get(
   '/mine',
   requireAuth,
   asyncHandler(async (req, res) => paged(req, res, await s.mine(req.query, req.auth))),

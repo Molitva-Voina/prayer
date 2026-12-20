@@ -70,6 +70,13 @@ paths:
           '409': { $ref: '#/components/responses/Error' },
           '422': { $ref: '#/components/responses/Error' },
         }
+  /sessions/popular-prayers:
+    get:
+      tags: [Sessions]
+      security: [{ bearerAuth: [] }, {}]
+      operationId: popularPrayers
+      summary: Частота создания публичных молитв по текстам за последние 30 дней
+      responses: { '200': { $ref: '#/components/responses/Success' } }
   /sessions/mine:
     get:
       tags: [Sessions]
