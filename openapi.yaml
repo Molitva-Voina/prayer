@@ -52,6 +52,7 @@ paths:
             description: Эфиры по конкретной молитве из молитвослова,
             schema: { $ref: '#/components/schemas/BigIntId' },
           }
+        - { name: tagId, in: query, schema: { type: integer, minimum: 1, maximum: 2147483647 } }
         - { name: communityId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } }
         - { name: q, in: query, schema: { type: string, maxLength: 150 } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
@@ -91,6 +92,7 @@ paths:
         - { name: q, in: query, schema: { type: string, maxLength: 150 } }
         - { name: categoryId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } }
         - { name: prayerTextId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } }
+        - { name: tagId, in: query, schema: { type: integer, minimum: 1, maximum: 2147483647 } }
         - { name: communityId, in: query, schema: { $ref: '#/components/schemas/BigIntId' } }
         - { name: approvalStatus, in: query, schema: { $ref: '#/components/schemas/ApprovalStatus' } }
         - { $ref: '#/components/parameters/Limit' }
@@ -166,6 +168,7 @@ paths:
                       required: [expectedRevision, plannedAt],
                       properties:
                         {
+                          tagIds: { $ref: '#/components/schemas/SessionTagIds' },
                           expectedRevision: { type: integer, minimum: 1 },
                           plannedAt: { type: string, format: date-time },
                           plannedEndAt: { type: string, format: date-time },
@@ -1654,10 +1657,17 @@ components:
               },
           }
         meta: { type: object, required: [requestId], properties: { requestId: { type: string, format: uuid } } }
+    SessionTagIds:
+      type: array
+      minItems: 1
+      maxItems: 5
+      uniqueItems: true
+      items: { type: integer, minimum: 1, maximum: 2147483647 }
+      description: Теги из справочника. При изменении можно не передавать, если у трансляции уже есть теги.
     CreateSession:
       type: object
       additionalProperties: false
-      required: [clientRequestKey, name, description]
+      required: [clientRequestKey, name, description, tagIds]
       allOf:
         - oneOf:
             - required: [plannedAt]
@@ -1671,6 +1681,7 @@ components:
             - required: [urgency, prayerCategoryId]
               properties: { urgency: { const: sos } }
       properties:
+        tagIds: { $ref: '#/components/schemas/SessionTagIds' }
         clientRequestKey: { type: string, format: uuid }
         name: { type: string, minLength: 1, maxLength: 150 }
         description: { type: string, minLength: 1, maxLength: 10000 }
@@ -1697,6 +1708,7 @@ components:
       additionalProperties: false
       required: [expectedRevision]
       properties:
+        tagIds: { $ref: '#/components/schemas/SessionTagIds' }
         expectedRevision: { type: integer, minimum: 1 }
         name: { type: string, minLength: 1, maxLength: 150 }
         description: { type: string, minLength: 1, maxLength: 10000 }
@@ -1770,6 +1782,7 @@ components:
           updatedAt,
         ]
       properties:
+        tagIds: { type: array, maxItems: 5, uniqueItems: true, items: { type: integer, minimum: 1 } }
         id: { $ref: '#/components/schemas/BigIntId' }
         communityId: { type: [string, 'null'], pattern: '^[1-9][0-9]*$' }
         name: { type: string }

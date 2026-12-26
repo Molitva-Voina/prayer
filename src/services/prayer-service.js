@@ -25,6 +25,7 @@ const { encryptInvitationToken, decryptInvitationToken } = require('../utils/inv
 const presenters = require('../api/presenters');
 const policy = require('../policies/session-policy');
 const { content } = require('../integrations/content');
+const { sessionTags, filterByTag } = require('./session-tags');
 const { community } = require('../integrations/community');
 const { identity } = require('../integrations/identity');
 const { media } = require('../integrations/media');
@@ -322,6 +323,7 @@ async function prayerData(body, auth, existing = null, { communityAuthorized = f
 }
 function normalizeSessionBody(body, { patch = false } = {}) {
   const allowed = [
+    'tagIds',
     ...(patch ? [] : ['communityId']),
     ...(patch ? [] : ['website']),
     'name',
@@ -389,6 +391,7 @@ function normalizeSessionBody(body, { patch = false } = {}) {
 }
 
 function applyCatalogFilters(where, query, own = false) {
+  if (query.tagId !== undefined) where.tagIds = filterByTag(query.tagId);
   if (query.categoryId) where.prayerCategoryId = asId(query.categoryId, 'categoryId');
   if (query.prayerTextId) where.prayerTextId = asId(query.prayerTextId, 'prayerTextId');
   if (query.communityId) where.communityId = asId(query.communityId, 'communityId');
@@ -591,6 +594,7 @@ class PrayerService {
     if (format !== SessionFormat.REGULAR || urgency !== SessionUrgency.NORMAL) {
       throw errors.badRequest('VALIDATION_FAILED', 'Новые запросы доступны только для обычной молитвы');
     }
+    Object.assign(parsed, await sessionTags(body.tagIds));
     const snapshot = await prayerData({ ...body, urgency: urgency.toLowerCase() }, auth);
     if (parsed.coverAssetId) {
       const asset = await prisma.asset.findUnique({ where: { id: parsed.coverAssetId } });
@@ -746,6 +750,23 @@ class PrayerService {
     assertRevision(before, body.expectedRevision);
     if (!['DRAFT', 'SCHEDULED'].includes(before.status))
       throw errors.conflict('STATE_CONFLICT', 'Содержание уже заморожено');
+    Object.assign(parsed, await sessionTags(body.tagIds, before.tagIds));
+    // Tags are catalog metadata. Editing only them must not reset a blessing or notify every attendee.
+    if (body.tagIds !== undefined && Object.keys(body).every((key) => ['tagIds', 'expectedRevision'].includes(key))) {
+      return withActor(auth.userId, async (tx) => {
+        const locked = await lockSession(tx, id);
+        policy.assertHost(locked, auth);
+        assertRevision(locked, body.expectedRevision);
+        if (!['DRAFT', 'SCHEDULED'].includes(locked.status) || locked.deletedAt)
+          throw errors.conflict('STATE_CONFLICT', 'Содержание уже заморожено');
+        const updated = await tx.prayerSession.update({
+          where: { id },
+          data: { tagIds: parsed.tagIds },
+          include: sessionInclude,
+        });
+        return presenters.sessionDetail(updated, auth);
+      });
+    }
     const assignedToUserId =
       body.assignedToUserId === undefined
         ? before.approval?.assignedToUserId
@@ -806,7 +827,7 @@ class PrayerService {
   }
 
   async schedule(sessionIdValue, body, auth) {
-    v.exact(body, ['expectedRevision', 'plannedAt', 'plannedEndAt']);
+    v.exact(body, ['expectedRevision', 'plannedAt', 'plannedEndAt', 'tagIds']);
     const id = asId(sessionIdValue, 'sessionId');
     const plannedAt = v.date(body.plannedAt, 'plannedAt');
     const plannedEndAt =
@@ -817,6 +838,7 @@ class PrayerService {
       throw errors.badRequest('VALIDATION_FAILED', 'plannedEndAt должен быть позже plannedAt');
     const candidate = await prisma.prayerSession.findUnique({ where: { id }, include: { approval: true } });
     if (candidate) policy.assertHost(candidate, auth);
+    const tags = candidate ? await sessionTags(body.tagIds, candidate.tagIds) : {};
     const candidateApprovalRequired = candidate ? approvalRequiredForSession(auth, candidate) : false;
     const approvalReviewerId = candidateApprovalRequired
       ? await resolveApprovalReviewer(auth, candidate.approval?.assignedToUserId)
@@ -830,7 +852,7 @@ class PrayerService {
       const approvalRequired = approvalRequiredForSession(auth, session);
       const updated = await tx.prayerSession.update({
         where: { id },
-        data: { status: SessionStatus.SCHEDULED, plannedAt, plannedEndAt, approvalRequired },
+        data: { status: SessionStatus.SCHEDULED, plannedAt, plannedEndAt, approvalRequired, ...tags },
         include: sessionInclude,
       });
       if (updated.approvalRequired && updated.approval.status !== ApprovalStatus.PENDING) {

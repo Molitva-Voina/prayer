@@ -152,6 +152,7 @@ test(
     const plan = {
       groupId,
       groupName: 'Приход',
+      tagIds: [2, 3],
       groupType: 'PUBLIC',
       ownerUserId: '51',
       timezone: 'Europe/Moscow',
@@ -164,6 +165,7 @@ test(
     t.mock.method(content, 'prayerSnapshot', async () => ({
       prayerTextId: 18n,
       prayerNameSnapshot: 'Акафист',
+      tagIds: [1, 2],
       prayerTextSnapshot: 'Текст молитвы',
     }));
     const sessions = () =>
@@ -173,6 +175,7 @@ test(
     const original = await sessions();
     assert.equal(original.length, 1);
     assert.equal(original[0].prayerTextSnapshot, 'Текст молитвы');
+    assert.deepEqual(original[0].tagIds, [1, 2, 3]);
     const commands = await prisma.outboxEvent.findMany({
       where: { sessionId: original[0].id, topic: 'prayer.media.prepare' },
     });
@@ -303,3 +306,48 @@ test(
     }
   },
 );
+
+test('broadcast tags are enforced at creation and update without losing approval', { skip: !enabled }, async (t) => {
+  const { prisma } = require('../../src/api/models');
+  const { prayerService } = require('../../src/services/prayer-service');
+  const { content } = require('../../src/integrations/content');
+  const { randomUUID } = require('node:crypto');
+  t.after(() => prisma.$disconnect());
+  t.mock.method(content, 'catalogTags', async () => [{ id: 1 }, { id: 2 }]);
+  t.mock.method(content, 'prayerSnapshot', async () => ({
+    prayerTextId: 18n,
+    prayerNameSnapshot: 'Акафист',
+    prayerTextSnapshot: 'Текст молитвы',
+  }));
+  const owner = { userId: '77592', accountType: 'clergy', verified: true, permissions: new Set() };
+  const key = randomUUID();
+  const data = {
+    clientRequestKey: key,
+    name: 'Соборная молитва',
+    description: 'Вечерняя молитва',
+    plannedAt: new Date(Date.now() + 3600000).toISOString(),
+    prayerTextId: '18',
+  };
+  await assert.rejects(prayerService.createSession(data, owner, key), { code: 'TAG_IDS_INVALID' });
+  const { data: session } = await prayerService.createSession({ ...data, tagIds: [1] }, owner, key);
+  const expectedRevision = session.contentRevision;
+  assert.deepEqual(session.tagIds, [1]);
+  assert.equal(session.approval.status, 'approved');
+  await assert.rejects(prayerService.updateSession(session.id, { tagIds: [], expectedRevision }, owner), {
+    code: 'TAG_IDS_INVALID',
+  });
+  const saved = await prayerService.updateSession(session.id, { tagIds: [2], expectedRevision }, owner);
+  assert.equal(saved.approval.status, 'approved');
+  assert.equal(saved.contentRevision, expectedRevision);
+  assert.deepEqual(saved.tagIds, [2]);
+  const list = async (tagId) =>
+    (await prayerService.listSessions({ tagId }, null)).data.find((i) => i.id === session.id);
+  assert.deepEqual((await list('2')).tagIds, [2]);
+  assert.equal(await list('1'), undefined);
+  await prisma.prayerSession.update({ where: { id: BigInt(session.id) }, data: { tagIds: [] } });
+  await assert.rejects(prayerService.updateSession(session.id, { name: 'Без тегов', expectedRevision }, owner), {
+    code: 'TAG_IDS_INVALID',
+  });
+  const tagged = await prayerService.updateSession(session.id, { tagIds: [1], expectedRevision }, owner);
+  assert.deepEqual(tagged.tagIds, [1]);
+});

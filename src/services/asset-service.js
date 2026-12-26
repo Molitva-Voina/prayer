@@ -1,3 +1,4 @@
+const { requireTagIds } = require('./session-tags');
 const sharp = require('sharp');
 const settings = require('../config/settings');
 const { prisma, withActor } = require('../api/models');
@@ -208,6 +209,7 @@ class AssetService {
     return withActor(auth.userId, async (tx) => {
       const session = await lockSession(tx, sessionId);
       policy.assertHost(session, auth);
+      requireTagIds(session.tagIds);
       assertRevision(session, body.expectedRevision);
       if (!['DRAFT', 'SCHEDULED'].includes(session.status))
         throw errors.conflict('STATE_CONFLICT', 'Обложка уже заморожена');
@@ -233,6 +235,7 @@ class AssetService {
     return withActor(auth.userId, async (tx) => {
       const session = await lockSession(tx, sessionId);
       policy.assertHost(session, auth);
+      requireTagIds(session.tagIds);
       assertRevision(session, body.expectedRevision);
       if (!['DRAFT', 'SCHEDULED'].includes(session.status))
         throw errors.conflict('STATE_CONFLICT', 'Обложка уже заморожена');

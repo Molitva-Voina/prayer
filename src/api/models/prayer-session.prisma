@@ -17,6 +17,7 @@ model PrayerSession {
   name                       String            @db.VarChar(150)
   description                String            @default("") @db.Text
   coverAssetId               BigInt?           @map("cover_asset_id") @db.BigInt
+  tagIds                     Int[]             @default([]) @map("tag_ids")
   prayerSource               PrayerSource      @default(CATALOG) @map("prayer_source")
   prayerTextId               BigInt?           @map("prayer_text_id") @db.BigInt
   prayerCategoryId           BigInt?           @map("prayer_category_id") @db.BigInt
@@ -58,6 +59,7 @@ model PrayerSession {
   @@unique([createdByUserId, clientRequestKey], map: "prayer_sessions_created_by_user_id_client_request_key_key")
   @@unique([id, contentRevision], map: "prayer_sessions_id_content_revision_key")
   @@index([createdByUserId, createdAt(sort: Desc)], map: "idx_prayer_sessions_owner")
+  @@index([tagIds], type: Gin, map: "idx_prayer_sessions_tags")
   @@index([communityId, status, plannedAt], map: "idx_prayer_sessions_community_schedule")
   @@map("prayer_sessions")
   @@schema("prayer")

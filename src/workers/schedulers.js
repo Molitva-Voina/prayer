@@ -1,3 +1,4 @@
+const { automaticTags } = require('../services/session-tags');
 const { ApprovalStatus, SessionStatus, SessionUrgency, DeliveryStatus, MediaRoomStatus } = require('@prisma/client');
 const { content } = require('../integrations/content');
 const { logger } = require('../config/logger');
@@ -84,6 +85,7 @@ function automaticOccurrences(config, currentTime = now()) {
       occurrences.push({
         groupId: String(config.groupId),
         groupName: String(config.groupName),
+        tagIds: config.tagIds ?? [],
         ownerUserId: String(config.ownerUserId),
         windowId: String(window.id),
         prayerTextId: window.prayerTextId == null ? null : String(window.prayerTextId),
@@ -188,7 +190,10 @@ async function ensureAutomaticSession(occurrence) {
   const where = { automaticScheduleKey: occurrence.key };
   const existing = await prisma.prayerSession.findUnique({ where, select: { status: true, cancellationReason: true } });
   if (existing && existing.cancellationReason !== 'automatic_schedule_disabled_or_changed') return;
-  const snapshot = occurrence.prayerTextId ? await content.prayerSnapshot(occurrence.prayerTextId) : {};
+  const snapshot = occurrence.prayerTextId
+    ? await content.prayerSnapshot(occurrence.prayerTextId, undefined, { withTags: true })
+    : {};
+  const tagIds = await automaticTags(snapshot.tagIds, occurrence.tagIds);
   await withActor(occurrence.ownerUserId, async (tx) => {
     // All workers serialize this community/start, including a replacement of the same slot.
     const slot = 'community-prayer:' + occurrence.groupId + ':' + occurrence.plannedAt.toISOString();
@@ -218,6 +223,7 @@ async function ensureAutomaticSession(occurrence) {
         createdByUserId: BigInt(occurrence.ownerUserId),
         communityId: BigInt(occurrence.groupId),
         ...snapshot,
+        tagIds,
         visibility: occurrence.visibility,
         automaticScheduleKey: occurrence.key,
         automaticScheduleWindowId: BigInt(occurrence.windowId),

@@ -4,6 +4,14 @@ const { requestJson } = require('../http-client');
 const { getServiceToken } = require('../identity-service-token');
 
 class ContentAdapter {
+  async catalogTags() {
+    const tags = await requestJson(settings.integrations.contentBaseUrl, '/api/v1/library/tags', {
+      timeoutMs: settings.integrations.timeoutMs,
+    });
+    if (!Array.isArray(tags)) throw errors.unavailable('DEPENDENCY_CONTENT_UNAVAILABLE', 'Справочник тегов недоступен');
+    return tags;
+  }
+
   async prayerCategorySnapshot(prayerCategoryId) {
     let categories;
     try {
@@ -26,7 +34,7 @@ class ContentAdapter {
     };
   }
 
-  async prayerSnapshot(prayerTextId, prayerCategoryId) {
+  async prayerSnapshot(prayerTextId, prayerCategoryId, { withTags = false } = {}) {
     let data;
     try {
       data = await requestJson(settings.integrations.contentBaseUrl, `/api/v1/prayers/${prayerTextId}`, {
@@ -45,6 +53,7 @@ class ContentAdapter {
     return {
       prayerTextId: BigInt(String(data.id)),
       prayerCategoryId: data.category?.id ? BigInt(String(data.category.id)) : null,
+      ...(withTags ? { tagIds: data.tagIds ?? [] } : {}),
       prayerNameSnapshot: data.name,
       prayerTextSnapshot: data.body,
       prayerCategoryNameSnapshot: data.category?.name ?? null,
